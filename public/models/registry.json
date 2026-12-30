@@ -1,0 +1,26 @@
+{
+  "models": [
+    {
+      "id": "az_stage1_v4",
+      "label": "AZ Stage 1 v4 (GRU-ResNet)",
+      "onnx_path": "models/az_stage1_v4.onnx",
+      "dtype": "fp32",
+      "obs_version": "v2_80d",
+      "trace_version": "v2_20d",
+      "action_map_id": "v2_508",
+      "max_seq_len": 17,
+      "io": {
+        "state_input": "state",
+        "trace_input": "trace",
+        "policy_output": "policy",
+        "value_output": "value"
+      },
+      "default_belief_mode": "full_chain",
+      "default_sims": 200,
+      "use_response_mask": false,
+      "source_commit": "ecdc182",
+      "sha256": null,
+      "status": "pending_onnx_export"
+    }
+  ]
+}

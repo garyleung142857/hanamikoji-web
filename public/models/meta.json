@@ -1,0 +1,14 @@
+{
+  "model_id": "az_stage1_v4",
+  "checkpoint": "runs/az_stage1_v4/best.pt",
+  "use_ema": true,
+  "source_commit": "ecdc182f771d1e8f680da0802a16bebe558b5a42",
+  "obs_version": "v2_80d",
+  "trace_version": "v2_20d",
+  "action_map_id": "v2_508",
+  "action_map_sha256": "d02b16c87521e831ba0b232159955737ff612c02f7dd6f7069abb778483a7c11",
+  "max_seq_len": 17,
+  "opset_version": null,
+  "onnx_path": null,
+  "onnx_sha256": null
+}
