@@ -22,9 +22,9 @@ Zero backend, zero server cost, and designed to support **multiple models and mu
 ### Why `onnxruntime-web` Over Hand-Rolled `Float32Array` Forward Passes
 - Multiple models **with different future architectures** (e.g., Attention/Transformer, LSTM, MLP baselines, extra heads) are genuinely planned.
 - Hand-rolling a custom `Float32Array` forward pass + binary weight packer duplicates ONNX and turns every new architecture into a JS rewrite + redeploy.
-- With `onnxruntime-web`, the WASM runtime (`ort-wasm-simd*.wasm`, ~3.5–5 MB compressed depending on build) is paid **once** and amortized across all models; adding a new architecture with the same I/O contract becomes data-only (`.onnx` + registry entry).
-- **Static-host constraint:** Use **single-threaded WASM** by default. Multi-threaded WASM requires `COOP`/`COEP` headers for `SharedArrayBuffer`, which static hosts like GitHub Pages do not support natively (without a service-worker hack like `coi-serviceworker`).
-- **Offline/deterministic hosting:** Copy the matching `ort-wasm*.wasm` artifacts from `node_modules/onnxruntime-web/dist/` into `public/ort/` at build/postinstall time (gitignored — do not commit 11–14 MB WASM binaries to git) instead of pointing at a third-party CDN.
+- With `onnxruntime-web`, the WASM runtime (`ort-wasm-simd-threaded.wasm` in `1.31.1`, **14.16 MB raw / 3.88 MB gzipped**) is paid **once** and amortized across all models; adding a new architecture with the same I/O contract becomes data-only (`.onnx` + registry entry).
+- **Static-host constraint:** Use **single-threaded WASM** by default (`numThreads = 1`). Multi-threaded WASM requires `COOP`/`COEP` headers for `SharedArrayBuffer`, which static hosts like GitHub Pages do not support natively (without a service-worker hack like `coi-serviceworker`).
+- **Offline/deterministic hosting:** Copy the matching `ort-wasm-simd-threaded.{wasm,mjs}` artifacts from `node_modules/onnxruntime-web/dist/` into `public/ort/` at build/postinstall time (gitignored — do not commit WASM binaries to git) and resolve `onnxruntime-web/wasm` with Vite's `onnxruntime-web-use-extern-wasm` condition so `dist/` ships only **one** copy of the `.wasm`.
 
 ### Rejected Alternative
 - **Pyodide (Python-in-WASM):** Not viable — `open-spiel` has no Pyodide wheel, `torch` is impractical in Pyodide, and startup/MCTS performance is poor even after stripping both out.
@@ -90,6 +90,7 @@ Each playable bot entry declares its I/O contract explicitly so incompatible mod
       "io": {
         "state_input": "state",
         "trace_input": "trace",
+        "trace_len_input": "trace_len",
         "policy_output": "policy",
         "value_output": "value"
       },
@@ -108,11 +109,10 @@ Each playable bot entry declares its I/O contract explicitly so incompatible mod
 
 ### 2. ONNX Export (`scripts/export_web_bot.py`)
 - Export **`ema_model`** by default (matching `eval.py:load_net(..., use_ema=True)`).
-- Wrap/reuse `hanamikoji/alphazero_net.py:export_to_onnx` with dynamic batch axis on all inputs/outputs.
-- **Opset compatibility check:** `export_to_onnx` currently defaults to `opset_version=18`. Verify compatibility with the pinned `onnxruntime-web` version during setup (if needed, export with `opset_version=17` or pin a matching ORT release).
-- **Trace padding caveat:** The current exporter feeds a fixed padded `(batch, max_seq_len=17, 20)` tensor through the GRU on every call. Benchmark single-threaded WASM speed first; only split out a separate `trace_encoder` / `gru_hidden` cache if profiling shows GRU recomputation is a bottleneck.
+- **GRU length handling (`trace_len_input`):** `hanamikoji/runtime.py:encode_traces_gru` gathers `h_all[b, max(seq_len - 1, 0)] * (seq_len > 0)` rather than taking `h_n` after trailing zero rows. `export_web_bot.py` wraps the model in `_WebExportWrapper(state, trace, trace_len)` (`int64` `trace_len`, shape `(batch,)`) so right-padded zeros never pollute the GRU state. (Without `trace_len`, `seq_len < 17` drifted by up to `3.66` in logits.)
+- **Self-contained single-file export & dynamic batching:** Use `dynamo=False` with `dynamic_axes` and re-save with `onnx.save_model(..., save_as_external_data=False)` (`opset_version=17`). This avoids PyTorch `dynamo=True`'s external `.onnx.data` sidecar and broken dynamic output shapes (`VerifyOutputSizes` warnings), producing a single **847.5 KB** `.onnx` file.
 - Record `source_commit`, `obs_version`, `trace_version`, `action_map_id`, and `.onnx` `sha256` in `meta.json` so `hanamikoji-web` can trace every model and fixture bundle back to an exact commit in `hanamikoji-ataraxos`.
-- **Optional trace-free models:** If a future architecture omits `trace` (e.g., MLP-only), set `"trace_version": "none"` and `"trace_input": null` in `registry.json`; `modelRunner.ts` omits that input tensor.
+- **Optional trace-free models:** If a future architecture omits `trace` (e.g., MLP-only), set `"trace_version": "none"` and `"trace_input": null` (omit `trace_len_input`) in `registry.json`; `modelRunner.ts` omits those input tensors.
 
 ### 3. Action Space Export (`action_maps/v2_508.json`)
 Export the exact 508-element `ACTION_MAP` list from `hanamikoji/constants.py` rather than regenerating combination/sort order in TypeScript. Every action ID (`SECRET`, `DISCARD`, `GIFT`, `COMPETITION`, `RESPOND_GIFT`, `RESPOND_COMPETITION`) is guaranteed identical.
@@ -223,10 +223,26 @@ Exact sim counts should be tuned after benchmarking `onnxruntime-web` + `beliefC
 | **Standard** | `full_chain` + medium sims | ~150–250 sims |
 | **Strong** | `full_chain` + high sims | ~400–800 sims |
 
-Performance risks to benchmark early:
-- Cold start of `ort-wasm-simd.wasm` + first `.onnx` load (show clean loading state; cached by browser thereafter).
-- Late-round `full_chain` runs up to `256` net evals per opponent step across ~4–6 steps before ISMCTS starts — batched in WASM, but yield progress ticks between steps so the UI stays responsive.
-- Batch=1 JS↔WASM overhead inside ISMCTS (mitigate with optional small virtual-loss batching if needed).
+### Verified Benchmarks (`az_stage1_v4`, `onnxruntime-web@1.31.1`, `numThreads = 1`)
+Measured on desktop Linux x86_64 (Node `v22.23.4` and Chrome `158` Web Worker; Chrome rounds `performance.now()` to `0.1 ms` without COOP/COEP). Parity: `maxLogitDiff = 6.68e-6`, `maxValDiff = 1.19e-7` across all 8 `model_io.json` cases (`batch=1` and `batch=8`).
+
+| Metric | Node WASM | Chrome Worker |
+| --- | ---: | ---: |
+| Fetch `.onnx` (847.5 KB) | — | `9.3 ms` (local) |
+| Cold WASM + session create | `153.5 ms` | `182.4 ms` |
+| `batch=1` (mean / p50) | `0.140 / 0.132 ms` | `0.165 / 0.200 ms` |
+| `batch=8` (mean / p50) | `0.270 / 0.247 ms` | `0.289 / 0.300 ms` |
+| `batch=16` (mean / p50) | `0.377 / 0.372 ms` | `0.410 / 0.400 ms` |
+| `batch=128` (mean / p50) | `2.534 / 2.487 ms` | `2.395 / 2.400 ms` |
+| `batch=256` (mean / p50) | `4.789 / 4.786 ms` | `4.650 / 4.700 ms` |
+| 200 sims @ `batch=1` (NN only) | `26.3 ms` | `~33 ms` |
+| 600 sims @ `batch=1` (NN only) | `79.0 ms` | `~99 ms` |
+| `full_chain` `5 × 128` / `5 × 256` | `12.4 / 23.9 ms` | `12.0 / 23.5 ms` |
+
+**Takeaway:** Single-threaded ORT WASM is fast enough without a custom TS forward pass or `gru_hidden` caching. Start with plain `batch=1` in `ismcts.ts` (keep `batch=8` virtual-loss batching as a 4× fallback only if end-to-end profiling warrants it). The primary remaining runtime risks are JS-side `pbs.ts` / `beliefChain.ts` / state cloning and the one-time `3.88 MB` gzipped WASM download.
+
+Performance risks to benchmark next:
+- Late-round `full_chain` JS work (`enumerateWorlds`, `max_z_per_world = 28`, state cloning) — yield progress ticks between steps so the UI stays responsive.
 - Optional **per-move time cap** (e.g., 2–3s max) alongside sim count so Strong difficulty never stalls on slow phones.
 
 ## Gameplay & UX Scope (v1)

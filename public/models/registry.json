@@ -13,14 +13,14 @@
         "state_input": "state",
         "trace_input": "trace",
         "policy_output": "policy",
-        "value_output": "value"
+        "value_output": "value",
+        "trace_len_input": "trace_len"
       },
       "default_belief_mode": "full_chain",
       "default_sims": 200,
       "use_response_mask": false,
       "source_commit": "ecdc182",
-      "sha256": null,
-      "status": "pending_onnx_export"
+      "sha256": "d1e8251c69c80e6d908e8967acd2bb89318511191d969018bdd3cf0a7f246140"
     }
   ]
 }

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hanamikoji ONNX WASM Benchmark</title>
+    <style>
+      body {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        background: #11161c;
+        color: #e6edf3;
+        max-width: 920px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        line-height: 1.5;
+      }
+      button {
+        background: #238636;
+        color: #fff;
+        border: 0;
+        border-radius: 6px;
+        padding: 0.5rem 1rem;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .controls {
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+        margin: 1rem 0;
+      }
+      pre {
+        background: #0d1117;
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 1rem;
+        overflow-x: auto;
+        min-height: 240px;
+        white-space: pre-wrap;
+      }
+      .note {
+        color: #9aa6b2;
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Hanamikoji — Browser Web Worker ONNX Benchmark</h1>
+    <p class="note">
+      Single-threaded WASM (<code>numThreads = 1</code>, no COOP/COEP required) inside a dedicated
+      Web Worker. Test with DevTools CPU throttling (4x/6x) to estimate mobile speed.
+    </p>
+    <div class="controls">
+      <button id="run-btn">Run Benchmark</button>
+      <span id="status">Idle</span>
+    </div>
+    <pre id="output">Click "Run Benchmark" to load az_stage1_v4.onnx in a Web Worker.</pre>
+    <script type="module" src="/src/bench/benchMain.ts"></script>
+  </body>
+</html>
