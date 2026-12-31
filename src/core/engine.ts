@@ -21,6 +21,28 @@ export interface HanamikojiStateOptions {
   startPlayerId?: number;
 }
 
+export interface SerializedHanamikojiState {
+  favor: number[];
+  gameRewards: [number, number];
+  gameOver: boolean;
+  singleRound: boolean;
+  startPlayerId: number;
+  roundNumber: number;
+  actionCtr: number;
+  activeHuman: number;
+  isDrawing: boolean;
+  dealingDone: boolean;
+  fullHistory: number[];
+  hands: [Card[], Card[]];
+  tokensUsed: [[boolean, boolean, boolean, boolean], [boolean, boolean, boolean, boolean]];
+  secrets: [Card | null, Card | null];
+  discards: [Card[] | null, Card[] | null];
+  deckCounts: number[];
+  influences: [number[], number[]];
+  giftChoices: Card[] | null;
+  competitionChoices: [Card[], Card[]] | null;
+}
+
 export class HanamikojiState {
   favor: number[];
   gameRewards: [number, number];
@@ -332,6 +354,71 @@ export class HanamikojiState {
     s.giftChoices = this.giftChoices ? this.giftChoices.slice() : null;
     s.competitionChoices = this.competitionChoices
       ? [this.competitionChoices[0].slice(), this.competitionChoices[1].slice()]
+      : null;
+    return s;
+  }
+
+  toJSON(): SerializedHanamikojiState {
+    return {
+      favor: this.favor.slice(),
+      gameRewards: [this.gameRewards[0], this.gameRewards[1]],
+      gameOver: this.gameOver,
+      singleRound: this.singleRound,
+      startPlayerId: this.startPlayerId,
+      roundNumber: this.roundNumber,
+      actionCtr: this.actionCtr,
+      activeHuman: this.activeHuman,
+      isDrawing: this.isDrawing,
+      dealingDone: this.dealingDone,
+      fullHistory: this.fullHistory.slice(),
+      hands: [this.hands[0].slice(), this.hands[1].slice()],
+      tokensUsed: [
+        [this.tokensUsed[0][0], this.tokensUsed[0][1], this.tokensUsed[0][2], this.tokensUsed[0][3]],
+        [this.tokensUsed[1][0], this.tokensUsed[1][1], this.tokensUsed[1][2], this.tokensUsed[1][3]],
+      ],
+      secrets: [this.secrets[0], this.secrets[1]],
+      discards: [
+        this.discards[0] ? this.discards[0].slice() : null,
+        this.discards[1] ? this.discards[1].slice() : null,
+      ],
+      deckCounts: this.deckCounts.slice(),
+      influences: [this.influences[0].slice(), this.influences[1].slice()],
+      giftChoices: this.giftChoices ? this.giftChoices.slice() : null,
+      competitionChoices: this.competitionChoices
+        ? [this.competitionChoices[0].slice(), this.competitionChoices[1].slice()]
+        : null,
+    };
+  }
+
+  static fromJSON(data: SerializedHanamikojiState): HanamikojiState {
+    const s = Object.create(HanamikojiState.prototype) as HanamikojiState;
+    s.favor = data.favor.slice();
+    s.gameRewards = [data.gameRewards[0], data.gameRewards[1]];
+    s.gameOver = data.gameOver;
+    s.singleRound = data.singleRound;
+    s.skipConclude = false;
+    s.startPlayerId = data.startPlayerId;
+    s.roundNumber = data.roundNumber;
+    s.actionCtr = data.actionCtr;
+    s.activeHuman = data.activeHuman;
+    s.isDrawing = data.isDrawing;
+    s.dealingDone = data.dealingDone;
+    s.fullHistory = data.fullHistory.slice();
+    s.hands = [data.hands[0].slice(), data.hands[1].slice()];
+    s.tokensUsed = [
+      [data.tokensUsed[0][0], data.tokensUsed[0][1], data.tokensUsed[0][2], data.tokensUsed[0][3]],
+      [data.tokensUsed[1][0], data.tokensUsed[1][1], data.tokensUsed[1][2], data.tokensUsed[1][3]],
+    ];
+    s.secrets = [data.secrets[0], data.secrets[1]];
+    s.discards = [
+      data.discards[0] ? data.discards[0].slice() : null,
+      data.discards[1] ? data.discards[1].slice() : null,
+    ];
+    s.deckCounts = data.deckCounts.slice();
+    s.influences = [data.influences[0].slice(), data.influences[1].slice()];
+    s.giftChoices = data.giftChoices ? data.giftChoices.slice() : null;
+    s.competitionChoices = data.competitionChoices
+      ? [data.competitionChoices[0].slice(), data.competitionChoices[1].slice()]
       : null;
     return s;
   }
