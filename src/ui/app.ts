@@ -45,8 +45,6 @@ let compRightIndices: number[] = [];
 let pendingGiftIdx: number | null = null;
 let pendingCompSide: "L" | "R" | null = null;
 let lastRenderedTurnKey = "";
-let lastRenderedPhase = "";
-let revealHidden = false;
 
 function syncDocumentMeta(): void {
   const t = STRINGS[lang];
@@ -169,13 +167,6 @@ function setCardDims(img: HTMLImageElement): HTMLImageElement {
   img.width = 300;
   img.height = 450;
   img.decoding = "sync";
-  return img;
-}
-
-function cardThumb(card: Card, large = false): HTMLImageElement {
-  const img = setCardDims(el("img", large ? "card-thumb lg" : "card-thumb"));
-  img.src = CARD_META[card].imageUrl;
-  img.alt = `${getCardLabel(lang, card)} (${CARD_META[card].points})`;
   return img;
 }
 
@@ -771,150 +762,142 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
   return tray;
 }
 
-function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
-  if (snap.phase !== "round_reveal" && snap.phase !== "match_over") return null;
-  const rev = snap.reveal;
-  if (!rev) return null;
+function renderRevealTray(snap: ControllerSnapshot): HTMLElement {
   const t = STRINGS[lang];
-
-  if (revealHidden) {
-    const bar = el("div", "modal-peek-bar");
-    const showBtn = el("button", "btn-secondary", t.showResults);
-    showBtn.type = "button";
-    showBtn.addEventListener("click", () => {
-      revealHidden = false;
-      render(controller.getSnapshot());
-    });
-    bar.appendChild(showBtn);
-
-    if (snap.phase === "match_over") {
-      const rematchBtn = el("button", "btn-primary", t.rematch);
-      rematchBtn.type = "button";
-      rematchBtn.addEventListener("click", () => {
-        clearSelection();
-        controller.startMatch();
-      });
-      bar.appendChild(rematchBtn);
-    } else {
-      const nextBtn = el("button", "btn-primary", t.nextRound);
-      nextBtn.type = "button";
-      nextBtn.addEventListener("click", () => {
-        clearSelection();
-        controller.startNextRound();
-      });
-      bar.appendChild(nextBtn);
-    }
-    return bar;
-  }
-
-  const backdrop = el("div", "modal-backdrop");
-  const card = el("div", "modal-card");
-
+  const rev = snap.reveal!;
+  const isMatchOver = snap.phase === "match_over";
   const youPts = rev.points[snap.humanSeat];
   const botPts = rev.points[snap.botSeat];
   const youCtrl = rev.controlled[snap.humanSeat];
   const botCtrl = rev.controlled[snap.botSeat];
+  const winCls =
+    isMatchOver && rev.winner === snap.humanSeat
+      ? " win-you"
+      : isMatchOver && rev.winner === snap.botSeat
+        ? " win-bot"
+        : "";
+  const tray = el("section", `action-tray${winCls}`);
 
-  if (snap.phase === "match_over") {
-    const mascot = el("img", "spinach-avatar result");
-    mascot.src = SPINACH_AVATAR_URL;
-    mascot.alt = lang === "zh-TW" ? "菠菜" : "Spinach";
-    card.appendChild(mascot);
-    const title =
+  const title = el("div", "tray-title");
+  if (isMatchOver) {
+    const left = el("span", "bot-turn-title");
+    if (rev.winner === null) {
+      const mascot = el("img", "spinach-avatar draw-mascot");
+      mascot.src = SPINACH_AVATAR_URL;
+      mascot.alt = lang === "zh-TW" ? "菠菜" : "Spinach";
+      left.appendChild(mascot);
+    }
+    const label =
       rev.winner === snap.humanSeat
         ? t.youWin
         : rev.winner === snap.botSeat
           ? t.botWins
           : t.draw;
-    card.appendChild(el("h2", undefined, title));
-    const reason =
-      youPts >= 11 || botPts >= 11
-        ? t.finalScore(youPts, botPts)
-        : t.itemsWon(youCtrl, botCtrl, youPts, botPts);
-    card.appendChild(el("p", "reveal-summary", reason));
+    left.appendChild(el("span", undefined, label));
+    title.appendChild(left);
   } else {
-    card.appendChild(el("h2", undefined, t.roundRevealTitle(rev.roundNumber + 1)));
-    card.appendChild(
-      el("p", "reveal-summary", t.roundRevealSummary(youPts, youCtrl, botPts, botCtrl))
-    );
+    title.appendChild(el("span", undefined, t.roundRevealTitle(rev.roundNumber + 1)));
   }
+  tray.appendChild(title);
 
-  const grid = el("div", "reveal-grid");
+  const list = el("div", `reveal-inline${isMatchOver ? " match-over" : ""}`);
   for (const who of [
-    { seat: snap.humanSeat, cls: "you", label: t.you, pts: youPts, ctrl: youCtrl },
-    { seat: snap.botSeat, cls: "bot", label: t.bot, pts: botPts, ctrl: botCtrl },
+    {
+      seat: snap.botSeat,
+      cls: "bot",
+      label: t.bot,
+      pts: botPts,
+      ctrl: botCtrl,
+    },
+    {
+      seat: snap.humanSeat,
+      cls: "you",
+      label: t.you,
+      pts: youPts,
+      ctrl: youCtrl,
+    },
   ]) {
-    const col = el("div", `reveal-col ${who.cls}`);
-    col.append(
-      el("div", `player-tag ${who.cls}`, who.label),
-      el("div", "reveal-score", t.ptsUnit(who.pts))
+    const isWinner = isMatchOver && rev.winner === who.seat;
+    const row = el("div", `reveal-inline-row ${who.cls}${isWinner ? " winner" : ""}`);
+
+    row.appendChild(el("span", `player-tag ${who.cls}`, who.label));
+    const score = el("span", "reveal-inline-score");
+    score.append(
+      document.createTextNode(String(who.pts)),
+      el("span", "reveal-inline-ctrl", `(${who.ctrl})`)
     );
+    row.appendChild(score);
 
-    const secRow = el("div", "reveal-row");
-    secRow.appendChild(el("span", undefined, t.secretLabel));
+    const cardsWrap = el("span", "reveal-inline-cards");
+    const secGroup = el("span", "reveal-inline-group");
+    secGroup.appendChild(el("span", "stash-label", t.stashSecretLabel));
     const secCard = rev.secrets[who.seat];
-    if (secCard) secRow.appendChild(cardThumb(secCard, true));
-    col.appendChild(secRow);
+    if (secCard) {
+      const img = setCardDims(el("img", "reveal-inline-card"));
+      img.src = CARD_META[secCard].imageUrl;
+      img.alt = `${who.label} ${t.secretLabel}: ${getCardLabel(lang, secCard)}`;
+      secGroup.appendChild(img);
+    }
+    cardsWrap.appendChild(secGroup);
 
-    const discRow = el("div", "reveal-row");
-    discRow.appendChild(el("span", undefined, t.discardsLabel));
-    const discCards = rev.discards[who.seat] ?? [];
-    const dt = el("div", "thumb-group");
-    for (const c of discCards) dt.appendChild(cardThumb(c));
-    discRow.appendChild(dt);
-    col.appendChild(discRow);
+    const discGroup = el("span", "reveal-inline-group");
+    discGroup.appendChild(el("span", "stash-label", t.stashDiscardLabel));
+    const thumbs = el("span", "thumb-group");
+    for (const c of rev.discards[who.seat] ?? []) {
+      const img = setCardDims(el("img", "reveal-inline-card"));
+      img.src = CARD_META[c].imageUrl;
+      img.alt = `${who.label} ${t.discardsLabel}: ${getCardLabel(lang, c)}`;
+      thumbs.appendChild(img);
+    }
+    discGroup.appendChild(thumbs);
+    cardsWrap.appendChild(discGroup);
+    row.appendChild(cardsWrap);
 
-    grid.appendChild(col);
+    if (isMatchOver) {
+      const slot = el("span", "reveal-inline-mascot-slot");
+      if (isWinner) {
+        const mascot = el("img", `spinach-avatar winner-mascot ${who.cls}`);
+        mascot.src = SPINACH_AVATAR_URL;
+        mascot.alt = lang === "zh-TW" ? "菠菜" : "Spinach";
+        slot.appendChild(mascot);
+      }
+      row.appendChild(slot);
+    }
+
+    list.appendChild(row);
   }
-  card.appendChild(grid);
 
-  const viewBoardBtn = el("button", "btn-secondary", t.viewBoard);
-  viewBoardBtn.type = "button";
-  viewBoardBtn.addEventListener("click", () => {
-    revealHidden = true;
-    render(controller.getSnapshot());
-  });
-
-  if (snap.phase === "match_over") {
-    const row = el("div", "dock-actions");
-    const menuBtn = el("button", "btn-secondary", t.home);
-    menuBtn.type = "button";
-    menuBtn.addEventListener("click", () => {
-      clearSelection();
-      controller.openSetup();
-    });
-    const rematchBtn = el("button", "btn-primary", t.rematch);
-    rematchBtn.type = "button";
-    rematchBtn.addEventListener("click", () => {
+  if (isMatchOver) {
+    const btnStack = el("div", "tray-btn-stack");
+    const rematchBtn = createTrayConfirmBtn(t.rematch, false, () => {
       clearSelection();
       controller.startMatch();
     });
-    row.append(menuBtn, viewBoardBtn, rematchBtn);
-    card.appendChild(row);
+    const homeBtn = el("button", "btn-secondary offer-secondary-btn", t.home);
+    homeBtn.type = "button";
+    homeBtn.addEventListener("click", () => {
+      clearSelection();
+      controller.openSetup();
+    });
+    btnStack.append(rematchBtn, homeBtn);
+    const main = el("div", "tray-main");
+    const body = el("div", "tray-content");
+    body.appendChild(list);
+    main.append(body, btnStack);
+    tray.appendChild(main);
   } else {
-    const row = el("div", "dock-actions");
-    const nextBtn = el("button", "btn-primary", t.nextRound);
-    nextBtn.type = "button";
-    nextBtn.addEventListener("click", () => {
+    const confirmBtn = createTrayConfirmBtn(t.nextRound, false, () => {
       clearSelection();
       controller.startNextRound();
     });
-    row.append(viewBoardBtn, nextBtn);
-    card.appendChild(row);
+    appendTrayMain(tray, list, confirmBtn);
   }
-
-  backdrop.appendChild(card);
-  return backdrop;
+  return tray;
 }
 
 function render(snap: ControllerSnapshot): void {
   const t = STRINGS[lang];
   appEl.innerHTML = "";
-
-  if (snap.phase !== lastRenderedPhase) {
-    lastRenderedPhase = snap.phase;
-    revealHidden = false;
-  }
 
   const appendRulesIfOpen = (): void => {
     if (rulesOpen) {
@@ -1039,10 +1022,19 @@ function render(snap: ControllerSnapshot): void {
     const meta = CARD_META[code];
     const itemLabel = getCardLabel(lang, code);
     const fav = boardFavor[i];
+    const prevFav = isRevealPhase ? snap.reveal!.favorBefore[i] : fav;
     const favBot = (bot === 0 && fav === -1) || (bot === 1 && fav === 1);
     const favYou = (you === 0 && fav === -1) || (you === 1 && fav === 1);
+    const prevFavBot = (bot === 0 && prevFav === -1) || (bot === 1 && prevFav === 1);
+    const prevFavYou = (you === 0 && prevFav === -1) || (you === 1 && prevFav === 1);
+    const favChanged = isRevealPhase && prevFav !== fav;
+    const favFlipped = favChanged && (prevFavBot || prevFavYou);
 
-    const lane = el("div", `lane${favBot ? " favor-bot" : favYou ? " favor-you" : ""}`);
+    // During reveal, lane background/border show previous favor; solid dot shows next favor.
+    const lane = el(
+      "div",
+      `lane${prevFavBot ? " favor-bot" : prevFavYou ? " favor-you" : ""}${favChanged ? " favor-changed" : ""}`
+    );
     const botCnt = boardInfluences[bot][i];
     const youCnt = boardInfluences[you][i];
 
@@ -1057,6 +1049,11 @@ function render(snap: ControllerSnapshot): void {
     img.alt = `${itemLabel} (${meta.points})`;
     cardBox.appendChild(img);
     cardBox.appendChild(el("span", "lane-points", String(meta.points)));
+    if (favFlipped) {
+      const ghost = el("span", `favor-dot ghost ${prevFavBot ? "bot" : "you"}`);
+      ghost.setAttribute("aria-hidden", "true");
+      cardBox.appendChild(ghost);
+    }
     if (favBot) {
       const dot = el("span", "favor-dot bot");
       dot.setAttribute("aria-label", t.botFavorAria);
@@ -1084,12 +1081,8 @@ function render(snap: ControllerSnapshot): void {
     )
   );
 
-  // Context-sensitive action tray (reserve slot during reveal peek so board stays fixed)
-  if (!isRevealPhase) {
-    shell.appendChild(renderActionTray(snap));
-  } else {
-    shell.appendChild(el("section", "action-tray reveal-placeholder"));
-  }
+  // Context-sensitive action tray (also hosts inline round reveal / match over)
+  shell.appendChild(isRevealPhase ? renderRevealTray(snap) : renderActionTray(snap));
 
   // Player bottom dock: [Overlapping Hand | S/D Stash Column | 2x2 Tokens + Clear/Play]
   const dock = el("section", `player-dock${isHumanTurn ? " active-turn" : ""}`);
@@ -1191,8 +1184,6 @@ function render(snap: ControllerSnapshot): void {
   shell.appendChild(dock);
   appEl.appendChild(shell);
 
-  const modal = renderRevealModal(snap);
-  if (modal) appEl.appendChild(modal);
   appendRulesIfOpen();
 }
 
