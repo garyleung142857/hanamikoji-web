@@ -5,32 +5,90 @@ import {
   encodeAction,
   NUM_GEISHAS,
 } from "../core/constants";
-import { CARD_BACK_URL, CARD_META } from "./cardArt";
+import { CARD_BACK_URL, CARD_META, SPINACH_AVATAR_URL } from "./cardArt";
 import { type ControllerSnapshot, GameController } from "./gameController";
+import {
+  formatLogEvent,
+  getCardLabel,
+  GITHUB_REPO_URL,
+  HANAMIKOJI_BGG_URL,
+  type Lang,
+  loadLang,
+  saveLang,
+  STRINGS,
+} from "./i18n";
+import { renderRulesModal } from "./rulesModal";
 import "./styles.css";
 import {
+  type BotStatus,
   DIFFICULTY_PRESETS,
   type DifficultyId,
   type SeatPreference,
 } from "./types";
 
-const TOKEN_LABELS = [
-  { idx: 0, name: "Secret", count: 1, type: ActionType.SECRET },
-  { idx: 1, name: "Discard", count: 2, type: ActionType.DISCARD },
-  { idx: 2, name: "Gift", count: 3, type: ActionType.GIFT },
-  { idx: 3, name: "Comp", count: 4, type: ActionType.COMPETITION },
+const TOKEN_DEFS = [
+  { idx: 0, count: 1, type: ActionType.SECRET },
+  { idx: 1, count: 2, type: ActionType.DISCARD },
+  { idx: 2, count: 3, type: ActionType.GIFT },
+  { idx: 3, count: 4, type: ActionType.COMPETITION },
 ] as const;
 
 const appEl = document.getElementById("app")!;
 
-// Transient UI selection state (never mutates game state directly).
+// Transient UI state (never mutates game state directly).
+let lang: Lang = loadLang();
+let rulesOpen = false;
 let selectedToken: ActionType | null = null;
 let selectedCardIndices: number[] = [];
 let compLeftIndices: number[] = [];
 let compRightIndices: number[] = [];
+let pendingGiftIdx: number | null = null;
+let pendingCompSide: "L" | "R" | null = null;
 let lastRenderedTurnKey = "";
 let lastRenderedPhase = "";
 let revealHidden = false;
+
+function syncDocumentMeta(): void {
+  const t = STRINGS[lang];
+  document.documentElement.lang = t.htmlLang;
+  document.title = t.pageTitle;
+}
+
+function toggleLang(): void {
+  lang = lang === "en" ? "zh-TW" : "en";
+  saveLang(lang);
+  syncDocumentMeta();
+  render(controller.getSnapshot());
+}
+
+function formatBotStatus(status: BotStatus): string {
+  const t = STRINGS[lang];
+  switch (status.code) {
+    case "preparing":
+      return t.botPreparing;
+    case "loading_model":
+      return t.botLoadingModel;
+    case "choosing":
+      return t.botChoosing;
+    case "thinking":
+      return t.botThinking;
+    case "belief":
+      return t.botReadingHand(status.done ?? 0, status.total ?? 0);
+    case "search":
+      return t.botThinkingProgress(status.done ?? 0, status.total ?? 0);
+    default:
+      return status.label;
+  }
+}
+
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && rulesOpen) {
+    rulesOpen = false;
+    render(controller.getSnapshot());
+  }
+});
+
+syncDocumentMeta();
 
 const controller = new GameController((snap) => render(snap));
 
@@ -39,6 +97,8 @@ function clearSelection(): void {
   selectedCardIndices = [];
   compLeftIndices = [];
   compRightIndices = [];
+  pendingGiftIdx = null;
+  pendingCompSide = null;
 }
 
 function clearPickedCards(): void {
@@ -108,7 +168,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 function cardThumb(card: Card, large = false): HTMLImageElement {
   const img = el("img", large ? "card-thumb lg" : "card-thumb");
   img.src = CARD_META[card].imageUrl;
-  img.alt = `${CARD_META[card].label} (${CARD_META[card].points})`;
+  img.alt = `${getCardLabel(lang, card)} (${CARD_META[card].points})`;
   return img;
 }
 
@@ -119,13 +179,16 @@ function renderStashColumn(
   cls: string,
   whoLabel: string
 ): HTMLElement {
+  const t = STRINGS[lang];
   const wrap = el("div", `stash-col ${cls}`);
   if (secret !== null) {
     const slot = el("span", "stash-slot");
-    slot.appendChild(el("span", "stash-label", "S"));
+    slot.appendChild(el("span", "stash-label", t.stashSecretLabel));
     const img = el("img", reveal ? "stash-icon" : "stash-back");
     img.src = reveal ? CARD_META[secret].iconUrl : CARD_BACK_URL;
-    img.alt = reveal ? `${whoLabel} secret: ${CARD_META[secret].label}` : `${whoLabel} secret`;
+    img.alt = reveal
+      ? `${whoLabel} ${t.secretLabel}: ${getCardLabel(lang, secret)}`
+      : `${whoLabel} ${t.secretLabel}`;
     if (reveal) {
       img.style.setProperty("--lane-accent", CARD_META[secret].accent);
       img.style.setProperty("--lane-tint", CARD_META[secret].tint);
@@ -135,12 +198,12 @@ function renderStashColumn(
   }
   if (discards !== null) {
     const slot = el("span", "stash-slot");
-    slot.appendChild(el("span", "stash-label", "D"));
+    slot.appendChild(el("span", "stash-label", t.stashDiscardLabel));
     const cards = el("span", "stash-cards");
     for (const c of discards) {
       const img = el("img", reveal ? "stash-icon" : "stash-back");
       img.src = reveal ? CARD_META[c].iconUrl : CARD_BACK_URL;
-      img.alt = reveal ? CARD_META[c].label : `${whoLabel} discard`;
+      img.alt = reveal ? getCardLabel(lang, c) : `${whoLabel} ${t.discardsLabel}`;
       if (reveal) {
         img.style.setProperty("--lane-accent", CARD_META[c].accent);
         img.style.setProperty("--lane-tint", CARD_META[c].tint);
@@ -159,39 +222,41 @@ function renderTokenPills(
   handLen: number,
   compactGrid = false
 ): HTMLElement {
+  const t = STRINGS[lang];
   const row = el("div", compactGrid ? "token-grid" : "token-row");
-  for (const t of TOKEN_LABELS) {
-    const isUsed = used[t.idx];
+  for (const def of TOKEN_DEFS) {
+    const name = t.tokenNames[def.type];
+    const isUsed = used[def.idx];
     if (!interactive) {
-      const pill = el("span", `token-pill${isUsed ? " used" : ""}`, t.name);
+      const pill = el("span", `token-pill${isUsed ? " used" : ""}`, name);
       row.appendChild(pill);
       continue;
     }
-    const disabled = isUsed || handLen < t.count;
-    const isSelected = selectedToken === t.type && !disabled;
-    const label = compactGrid ? t.name : `${t.name} (${t.count})`;
+    const disabled = isUsed || handLen < def.count;
+    const isSelected = selectedToken === def.type && !disabled;
+    const label = compactGrid ? name : `${name} (${def.count})`;
     const btn = el(
       "button",
       `token-pill selectable${isUsed ? " used" : ""}${isSelected ? " selected" : ""}`,
       label
     );
-    btn.title = `${t.name} (${t.count} card${t.count > 1 ? "s" : ""})`;
+    btn.title = t.tokenTitle(name, def.count);
     btn.type = "button";
     btn.disabled = disabled;
     btn.addEventListener("click", () => {
       const prevToken = selectedToken;
-      selectedToken = t.type;
-      if (t.type === ActionType.COMPETITION && prevToken !== ActionType.COMPETITION) {
+      selectedToken = def.type;
+      if (def.type === ActionType.COMPETITION && prevToken !== ActionType.COMPETITION) {
         compLeftIndices = selectedCardIndices.slice(0, 2);
         compRightIndices = selectedCardIndices.slice(2, 4);
         selectedCardIndices = [];
-      } else if (t.type !== ActionType.COMPETITION && prevToken === ActionType.COMPETITION) {
-        const maxPick = tokenNeedCount(t.type);
+      } else if (def.type !== ActionType.COMPETITION && prevToken === ActionType.COMPETITION) {
+        const maxPick = tokenNeedCount(def.type);
         selectedCardIndices = [...compLeftIndices, ...compRightIndices].slice(0, maxPick);
         compLeftIndices = [];
         compRightIndices = [];
       } else {
-        const maxPick = tokenNeedCount(t.type);
+        const maxPick = tokenNeedCount(def.type);
         if (selectedCardIndices.length > maxPick) {
           selectedCardIndices = selectedCardIndices.slice(0, maxPick);
         }
@@ -203,28 +268,77 @@ function renderTokenPills(
   return row;
 }
 
+function createGithubLink(label: string): HTMLAnchorElement {
+  const link = el("a", "icon-btn square github-btn");
+  link.href = GITHUB_REPO_URL;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.title = label;
+  link.setAttribute("aria-label", label);
+  link.innerHTML =
+    '<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">' +
+    '<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 ' +
+    '0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53 ' +
+    '.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 ' +
+    '0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27 ' +
+    '.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 ' +
+    '0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 ' +
+    '8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
+  return link;
+}
+
 function renderSetup(snap: ControllerSnapshot): HTMLElement {
+  const t = STRINGS[lang];
   const card = el("div", "setup-card");
 
-  const hero = el("div", "setup-hero");
-  const fan = el("div", "hero-fan");
-  for (const code of ["A", "G", "C"] as const) {
-    const img = document.createElement("img");
-    img.src = CARD_META[code].imageUrl;
-    img.alt = CARD_META[code].label;
-    fan.appendChild(img);
+  const topRow = el("div", "setup-top-row");
+  const rulesBtn = el("button", "icon-btn", t.rulesBtn);
+  rulesBtn.type = "button";
+  rulesBtn.setAttribute("aria-label", t.rulesAria);
+  rulesBtn.addEventListener("click", () => {
+    rulesOpen = true;
+    render(controller.getSnapshot());
+  });
+  const langBtn = el("button", "icon-btn", t.langToggleLabel);
+  langBtn.type = "button";
+  langBtn.setAttribute("aria-label", t.langToggleAria);
+  langBtn.addEventListener("click", toggleLang);
+  topRow.append(rulesBtn, langBtn);
+  if (GITHUB_REPO_URL) {
+    topRow.appendChild(createGithubLink(t.githubLink));
   }
-  hero.append(fan, el("h1", undefined, "Hanamikoji"), el("p", undefined, "Play locally in your browser against the AI bot."));
+  card.appendChild(topRow);
+
+  const hero = el("div", "setup-hero");
+  const emblem = el("div", "hero-emblem");
+  const angles = [-174, -146, -118, -90, -62, -34, -6];
+  CARDS.forEach((code, idx) => {
+    const meta = CARD_META[code];
+    const chip = el("span", "hero-item-chip");
+    chip.style.setProperty("--angle", `${angles[idx]}deg`);
+    chip.style.setProperty("--lane-accent", meta.accent);
+    chip.style.setProperty("--lane-tint", meta.tint);
+    const img = document.createElement("img");
+    img.src = meta.iconUrl;
+    img.alt = getCardLabel(lang, code);
+    chip.appendChild(img);
+    emblem.appendChild(chip);
+  });
+  const mascot = el("img", "spinach-avatar hero");
+  mascot.src = SPINACH_AVATAR_URL;
+  mascot.alt = lang === "zh-TW" ? "菠菜" : "Spinach";
+  emblem.appendChild(mascot);
+  hero.append(emblem, el("h1", undefined, t.appTitle), el("p", undefined, t.appSubtitle));
   card.appendChild(hero);
 
   // Seat selector
   const seatGroup = el("div", "field-group");
-  seatGroup.appendChild(el("div", "field-label", "Turn Order"));
+  seatGroup.appendChild(el("div", "field-label", t.turnOrder));
   const seatSeg = el("div", "segmented");
   const seatOpts: Array<{ id: SeatPreference; label: string }> = [
-    { id: "first", label: "Go First" },
-    { id: "second", label: "Go Second" },
-    { id: "random", label: "Random" },
+    { id: "first", label: t.seatFirst },
+    { id: "second", label: t.seatSecond },
+    { id: "random", label: t.seatRandom },
   ];
   for (const opt of seatOpts) {
     const b = el("button", `seg-btn${snap.settings.seat === opt.id ? " active" : ""}`, opt.label);
@@ -237,12 +351,13 @@ function renderSetup(snap: ControllerSnapshot): HTMLElement {
 
   // Difficulty selector
   const diffGroup = el("div", "field-group");
-  diffGroup.appendChild(el("div", "field-label", "Bot Difficulty"));
+  diffGroup.appendChild(el("div", "field-label", t.botDifficulty));
   const grid = el("div", "preset-grid");
   for (const preset of DIFFICULTY_PRESETS) {
+    const pText = t.presets[preset.id];
     const b = el("button", `preset-btn${snap.settings.difficulty === preset.id ? " active" : ""}`);
     b.type = "button";
-    b.append(el("strong", undefined, preset.label), el("span", undefined, preset.subtitle));
+    b.append(el("strong", undefined, pText.label), el("span", undefined, pText.subtitle));
     b.addEventListener("click", () =>
       controller.updateSettings({ difficulty: preset.id as DifficultyId })
     );
@@ -253,13 +368,13 @@ function renderSetup(snap: ControllerSnapshot): HTMLElement {
 
   if (snap.canResume) {
     const actions = el("div", "setup-actions");
-    const newBtn = el("button", "btn-secondary", "New Match");
+    const newBtn = el("button", "btn-secondary", t.newMatch);
     newBtn.type = "button";
     newBtn.addEventListener("click", () => {
       clearSelection();
       controller.startMatch();
     });
-    const resumeBtn = el("button", "btn-primary", "Resume");
+    const resumeBtn = el("button", "btn-primary", t.resume);
     resumeBtn.type = "button";
     resumeBtn.addEventListener("click", () => {
       clearSelection();
@@ -268,7 +383,7 @@ function renderSetup(snap: ControllerSnapshot): HTMLElement {
     actions.append(newBtn, resumeBtn);
     card.appendChild(actions);
   } else {
-    const playBtn = el("button", "btn-primary", "Play Match");
+    const playBtn = el("button", "btn-primary", t.playMatch);
     playBtn.type = "button";
     playBtn.addEventListener("click", () => {
       clearSelection();
@@ -277,25 +392,42 @@ function renderSetup(snap: ControllerSnapshot): HTMLElement {
     card.appendChild(playBtn);
   }
 
+  const footer = el("footer", "setup-footer");
+  const refLink = el("a", undefined, t.rules.referenceLink);
+  refLink.href = HANAMIKOJI_BGG_URL;
+  refLink.target = "_blank";
+  refLink.rel = "noopener noreferrer";
+  footer.append(
+    document.createTextNode(t.rules.referencePrefix),
+    refLink,
+    document.createTextNode(t.rules.referenceSuffix)
+  );
+  card.appendChild(footer);
+
   return card;
 }
 
 function renderActionTray(snap: ControllerSnapshot): HTMLElement {
+  const t = STRINGS[lang];
   const state = snap.state!;
   const isHumanTurn = snap.phase === "playing" && state.currentPlayer() === snap.humanSeat;
   const tray = el("section", `action-tray${isHumanTurn ? " your-turn" : ""}`);
 
   if (snap.errorMessage) {
-    tray.appendChild(el("div", "error-banner", snap.errorMessage));
+    const msg =
+      snap.errorCode === "illegal_move"
+        ? t.illegalMove
+        : snap.errorCode === "worker_error"
+          ? t.workerError(snap.errorMessage)
+          : snap.errorMessage;
+    tray.appendChild(el("div", "error-banner", msg));
   }
 
   if (snap.offerHighlight?.kind === "gift") {
     const { by, cards, chosenIdx } = snap.offerHighlight;
     const pickedCls = by === "human" ? " you-picked" : " bot-picked";
     const title = el("div", "tray-title");
-    title.appendChild(
-      el("span", undefined, by === "human" ? "You chose 1 Gift card" : "Bot chose 1 Gift card")
-    );
+    title.appendChild(el("span", undefined, by === "human" ? t.youChoseGift : t.botChoseGift));
     tray.appendChild(title);
 
     const row = el("div", "gift-row");
@@ -303,7 +435,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       const box = el("div", `offer-card-static${idx === chosenIdx ? pickedCls : ""}`);
       const img = document.createElement("img");
       img.src = CARD_META[face].imageUrl;
-      img.alt = `${CARD_META[face].label} (${CARD_META[face].points})`;
+      img.alt = `${getCardLabel(lang, face)} (${CARD_META[face].points})`;
       box.appendChild(img);
       row.appendChild(box);
     });
@@ -315,9 +447,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
     const { by, piles, chosenSide } = snap.offerHighlight;
     const pickedCls = by === "human" ? " you-picked" : " bot-picked";
     const title = el("div", "tray-title");
-    title.appendChild(
-      el("span", undefined, by === "human" ? "You chose 1 Pair" : "Bot chose 1 Pair")
-    );
+    title.appendChild(el("span", undefined, by === "human" ? t.youChosePair : t.botChosePair));
     tray.appendChild(title);
 
     const row = el("div", "comp-respond-row");
@@ -334,7 +464,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       for (const c of opt.cards) {
         const img = document.createElement("img");
         img.src = CARD_META[c].imageUrl;
-        img.alt = `${CARD_META[c].label} (${CARD_META[c].points})`;
+        img.alt = `${getCardLabel(lang, c)} (${CARD_META[c].points})`;
         cardsWrap.appendChild(img);
       }
       box.appendChild(cardsWrap);
@@ -345,13 +475,14 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
   }
 
   if (!isHumanTurn) {
+    const statusLabel = formatBotStatus(snap.botStatus);
     if (state.currentPlayer() === snap.botSeat && state.giftChoices !== null) {
       const title = el("div", "tray-title");
       const left = el("span", "bot-turn-title");
-      left.appendChild(el("span", undefined, "Bot choosing 1 Gift card"));
+      left.appendChild(el("span", undefined, t.botChoosingGift));
       if (snap.botStatus.kind !== "idle") {
         const chip = el("span", `status-chip${snap.botStatus.kind === "loading" ? " loading" : ""}`);
-        chip.append(el("span", "status-dot"), document.createTextNode(snap.botStatus.label));
+        chip.append(el("span", "status-dot"), document.createTextNode(statusLabel));
         left.appendChild(chip);
       }
       title.appendChild(left);
@@ -362,7 +493,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
         const box = el("div", "offer-card-static");
         const img = document.createElement("img");
         img.src = CARD_META[face].imageUrl;
-        img.alt = `${CARD_META[face].label} (${CARD_META[face].points})`;
+        img.alt = `${getCardLabel(lang, face)} (${CARD_META[face].points})`;
         box.appendChild(img);
         row.appendChild(box);
       }
@@ -373,10 +504,10 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
     if (state.currentPlayer() === snap.botSeat && state.competitionChoices !== null) {
       const title = el("div", "tray-title");
       const left = el("span", "bot-turn-title");
-      left.appendChild(el("span", undefined, "Bot choosing 1 Pair"));
+      left.appendChild(el("span", undefined, t.botChoosingPair));
       if (snap.botStatus.kind !== "idle") {
         const chip = el("span", `status-chip${snap.botStatus.kind === "loading" ? " loading" : ""}`);
-        chip.append(el("span", "status-dot"), document.createTextNode(snap.botStatus.label));
+        chip.append(el("span", "status-dot"), document.createTextNode(statusLabel));
         left.appendChild(chip);
       }
       title.appendChild(left);
@@ -393,7 +524,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
         for (const c of opt.cards) {
           const img = document.createElement("img");
           img.src = CARD_META[c].imageUrl;
-          img.alt = `${CARD_META[c].label} (${CARD_META[c].points})`;
+          img.alt = `${getCardLabel(lang, c)} (${CARD_META[c].points})`;
           cardsWrap.appendChild(img);
         }
         box.appendChild(cardsWrap);
@@ -409,16 +540,16 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
     const isRoundEndPause = state.currentPlayer() !== snap.botSeat && !isDrawingPause;
     const heading =
       snap.botStatus.kind === "loading"
-        ? snap.botStatus.label
+        ? statusLabel
         : isDrawingPause
-          ? "Drawing…"
+          ? t.drawing
           : isRoundEndPause
-            ? "Round Complete"
-            : "Bot’s Turn";
+            ? t.roundComplete
+            : t.botsTurn;
     left.appendChild(el("span", undefined, heading));
     if (snap.botStatus.kind !== "idle") {
       const chip = el("span", `status-chip${snap.botStatus.kind === "loading" ? " loading" : ""}`);
-      chip.append(el("span", "status-dot"), document.createTextNode(snap.botStatus.label));
+      chip.append(el("span", "status-dot"), document.createTextNode(statusLabel));
       left.appendChild(chip);
     }
     title.appendChild(left);
@@ -426,81 +557,104 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       isDrawingPause || isRoundEndPause
         ? ""
         : snap.lastThinkMs !== null && snap.botStatus.kind === "idle"
-          ? `Last move: ${Math.round(snap.lastThinkMs)} ms`
+          ? t.lastMoveMs(Math.round(snap.lastThinkMs))
           : snap.botStatus.kind === "idle"
-            ? "Waiting…"
+            ? t.waiting
             : "";
     if (sub) title.appendChild(el("span", "tray-sub", sub));
     tray.appendChild(title);
     return tray;
   }
 
-  // Responding to Bot's Gift: 3 cards in a row, tap one to take it.
+  // Responding to Bot's Gift: 3 cards in a row, tap one to select, then confirm.
   if (state.giftChoices !== null) {
+    const validIdx =
+      pendingGiftIdx !== null && pendingGiftIdx < state.giftChoices.length ? pendingGiftIdx : null;
     const title = el("div", "tray-title");
-    title.append(
-      el("span", undefined, "Choose 1 Gift card"),
-      el("span", "tray-sub", "Bot keeps the other 2")
-    );
+    title.append(el("span", undefined, t.chooseGift), el("span", "tray-sub", t.botKeepsTwo));
     tray.appendChild(title);
 
-    const row = el("div", "gift-row");
+    const row = el("div", "gift-row with-confirm");
+    const choices = el("div", "offer-choices gift");
     state.giftChoices.forEach((face, idx) => {
-      const aid = encodeAction(ActionType.RESPOND_GIFT, [face]);
-      const btn = el("button", "offer-card-btn");
+      const isSelected = validIdx === idx;
+      const btn = el("button", `offer-card-btn${isSelected ? " you-picked" : ""}`);
       btn.type = "button";
-      btn.setAttribute("aria-label", `Take ${CARD_META[face].label} (${CARD_META[face].points})`);
+      btn.setAttribute("aria-pressed", String(isSelected));
+      btn.setAttribute("aria-label", t.takeCardAria(getCardLabel(lang, face), CARD_META[face].points));
       const img = document.createElement("img");
       img.src = CARD_META[face].imageUrl;
-      img.alt = `${CARD_META[face].label} (${CARD_META[face].points})`;
+      img.alt = `${getCardLabel(lang, face)} (${CARD_META[face].points})`;
       btn.appendChild(img);
       btn.addEventListener("click", () => {
-        clearSelection();
-        controller.applyHumanAction(aid, idx);
+        pendingGiftIdx = isSelected ? null : idx;
+        render(controller.getSnapshot());
       });
-      row.appendChild(btn);
+      choices.appendChild(btn);
     });
+    const confirmBtn = el("button", "btn-primary offer-confirm-btn", t.choose);
+    confirmBtn.type = "button";
+    confirmBtn.disabled = validIdx === null;
+    confirmBtn.addEventListener("click", () => {
+      if (validIdx === null) return;
+      const aid = encodeAction(ActionType.RESPOND_GIFT, [state.giftChoices![validIdx]]);
+      clearSelection();
+      controller.applyHumanAction(aid, validIdx);
+    });
+    row.append(choices, confirmBtn);
     tray.appendChild(row);
     return tray;
   }
 
-  // Responding to Bot's Competition: 4 cards in a row grouped as Left | Right piles.
+  // Responding to Bot's Competition: 2 piles in a row, tap one to select, then confirm.
   if (state.competitionChoices !== null) {
     const title = el("div", "tray-title");
-    title.append(
-      el("span", undefined, "Choose 1 Pair"),
-      el("span", "tray-sub", "Bot gets the other pair")
-    );
+    title.append(el("span", undefined, t.choosePair), el("span", "tray-sub", t.botGetsOtherPair));
     tray.appendChild(title);
 
-    const row = el("div", "comp-respond-row");
+    const row = el("div", "comp-respond-row with-confirm");
+    const choices = el("div", "offer-choices comp");
     const [left, right] = state.competitionChoices;
-    const opts: Array<{ side: "L" | "R"; cls: "left" | "right"; label: string; cards: Card[] }> = [
-      { side: "L", cls: "left", label: "Left", cards: left },
-      { side: "R", cls: "right", label: "Right", cards: right },
+    const opts: Array<{ side: "L" | "R"; cls: "left" | "right"; cards: Card[] }> = [
+      { side: "L", cls: "left", cards: left },
+      { side: "R", cls: "right", cards: right },
     ];
     for (const opt of opts) {
-      const aid = encodeAction(ActionType.RESPOND_COMPETITION, [opt.side]);
-      const btn = el("button", `pile-btn ${opt.cls}`);
+      const isSelected = pendingCompSide === opt.side;
+      const btn = el("button", `pile-btn ${opt.cls}${isSelected ? " you-picked" : ""}`);
       btn.type = "button";
+      btn.setAttribute("aria-pressed", String(isSelected));
       btn.setAttribute(
         "aria-label",
-        `Take ${opt.label}: ${opt.cards.map((c) => CARD_META[c].label).join(" and ")}`
+        t.takePileAria(
+          opt.side,
+          opt.cards.map((c) => getCardLabel(lang, c)).join(lang === "zh-TW" ? "、" : " and ")
+        )
       );
       const cardsWrap = el("div", "pile-cards");
       for (const c of opt.cards) {
         const img = document.createElement("img");
         img.src = CARD_META[c].imageUrl;
-        img.alt = `${CARD_META[c].label} (${CARD_META[c].points})`;
+        img.alt = `${getCardLabel(lang, c)} (${CARD_META[c].points})`;
         cardsWrap.appendChild(img);
       }
       btn.append(cardsWrap);
       btn.addEventListener("click", () => {
-        clearSelection();
-        controller.applyHumanAction(aid);
+        pendingCompSide = isSelected ? null : opt.side;
+        render(controller.getSnapshot());
       });
-      row.appendChild(btn);
+      choices.appendChild(btn);
     }
+    const confirmBtn = el("button", "btn-primary offer-confirm-btn", t.choose);
+    confirmBtn.type = "button";
+    confirmBtn.disabled = pendingCompSide === null;
+    confirmBtn.addEventListener("click", () => {
+      if (pendingCompSide === null) return;
+      const aid = encodeAction(ActionType.RESPOND_COMPETITION, [pendingCompSide]);
+      clearSelection();
+      controller.applyHumanAction(aid);
+    });
+    row.append(choices, confirmBtn);
     tray.appendChild(row);
     return tray;
   }
@@ -509,28 +663,25 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
   const hand = state.hands[snap.humanSeat];
   if (selectedToken === null) {
     const title = el("div", "tray-title");
-    title.append(
-      el("span", undefined, "Select an action token"),
-      el("span", "tray-sub", "Then pick cards below")
-    );
+    title.append(el("span", undefined, t.selectToken), el("span", "tray-sub", t.thenPickCards));
     tray.appendChild(title);
     return tray;
   }
 
   const need = tokenNeedCount(selectedToken);
-  const tInfo = TOKEN_LABELS.find((t) => t.type === selectedToken)!;
+  const tName = t.tokenNames[selectedToken as ActionType.SECRET | ActionType.DISCARD | ActionType.GIFT | ActionType.COMPETITION];
   const title = el("div", "tray-title");
   title.append(
-    el("span", undefined, `${tInfo.name}: pick ${need} card${need > 1 ? "s" : ""}`),
-    el("span", "tray-sub", `${totalPickedCount()}/${need} picked`)
+    el("span", undefined, t.pickCardsTitle(tName, need)),
+    el("span", "tray-sub", t.pickedCount(totalPickedCount(), need))
   );
   tray.appendChild(title);
 
   if (selectedToken === ActionType.COMPETITION) {
     const preview = el("div", "comp-build-row");
     for (const pile of [
-      { label: "Left pile", cls: "left", short: "L", list: compLeftIndices },
-      { label: "Right pile", cls: "right", short: "R", list: compRightIndices },
+      { label: t.leftPile, cls: "left", short: "L", list: compLeftIndices },
+      { label: t.rightPile, cls: "right", short: "R", list: compRightIndices },
     ]) {
       const box = el("div", `comp-build-pile ${pile.cls}`);
       const slots = el("div", "comp-build-slots");
@@ -539,10 +690,10 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
           const card = hand[pile.list[k]];
           const slotBtn = el("button", "comp-slot filled");
           slotBtn.type = "button";
-          slotBtn.title = `Remove ${CARD_META[card].label}`;
+          slotBtn.title = t.removeCardTitle(getCardLabel(lang, card));
           const img = document.createElement("img");
           img.src = CARD_META[card].imageUrl;
-          img.alt = `${CARD_META[card].label} (${CARD_META[card].points})`;
+          img.alt = `${getCardLabel(lang, card)} (${CARD_META[card].points})`;
           slotBtn.appendChild(img);
           slotBtn.addEventListener("click", () => {
             pile.list.splice(k, 1);
@@ -558,9 +709,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       preview.appendChild(box);
     }
     tray.appendChild(preview);
-    tray.appendChild(
-      el("div", "tray-sub", "Fills Left pile, then Right pile. Tap any card to unselect.")
-    );
+    tray.appendChild(el("div", "tray-sub", t.compBuildHint));
   }
 
   return tray;
@@ -570,10 +719,11 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
   if (snap.phase !== "round_reveal" && snap.phase !== "match_over") return null;
   const rev = snap.reveal;
   if (!rev) return null;
+  const t = STRINGS[lang];
 
   if (revealHidden) {
     const bar = el("div", "modal-peek-bar");
-    const showBtn = el("button", "btn-secondary", "Show Results");
+    const showBtn = el("button", "btn-secondary", t.showResults);
     showBtn.type = "button";
     showBtn.addEventListener("click", () => {
       revealHidden = false;
@@ -582,7 +732,7 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
     bar.appendChild(showBtn);
 
     if (snap.phase === "match_over") {
-      const rematchBtn = el("button", "btn-primary", "Rematch");
+      const rematchBtn = el("button", "btn-primary", t.rematch);
       rematchBtn.type = "button";
       rematchBtn.addEventListener("click", () => {
         clearSelection();
@@ -590,7 +740,7 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
       });
       bar.appendChild(rematchBtn);
     } else {
-      const nextBtn = el("button", "btn-primary", "Next Round");
+      const nextBtn = el("button", "btn-primary", t.nextRound);
       nextBtn.type = "button";
       nextBtn.addEventListener("click", () => {
         clearSelection();
@@ -610,48 +760,48 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
   const botCtrl = rev.controlled[snap.botSeat];
 
   if (snap.phase === "match_over") {
+    const mascot = el("img", "spinach-avatar result");
+    mascot.src = SPINACH_AVATAR_URL;
+    mascot.alt = lang === "zh-TW" ? "菠菜" : "Spinach";
+    card.appendChild(mascot);
     const title =
       rev.winner === snap.humanSeat
-        ? "You Win!"
+        ? t.youWin
         : rev.winner === snap.botSeat
-          ? "Bot Wins"
-          : "Draw";
+          ? t.botWins
+          : t.draw;
     card.appendChild(el("h2", undefined, title));
     const reason =
       youPts >= 11 || botPts >= 11
-        ? `Final score: ${youPts} pts – ${botPts} pts`
-        : `Items won: ${youCtrl} – ${botCtrl} (${youPts} pts – ${botPts} pts)`;
+        ? t.finalScore(youPts, botPts)
+        : t.itemsWon(youCtrl, botCtrl, youPts, botPts);
     card.appendChild(el("p", "reveal-summary", reason));
   } else {
-    card.appendChild(el("h2", undefined, `Round ${rev.roundNumber + 1} Reveal`));
+    card.appendChild(el("h2", undefined, t.roundRevealTitle(rev.roundNumber + 1)));
     card.appendChild(
-      el(
-        "p",
-        "reveal-summary",
-        `Score: You ${youPts} pts (${youCtrl} won) • Bot ${botPts} pts (${botCtrl} won)`
-      )
+      el("p", "reveal-summary", t.roundRevealSummary(youPts, youCtrl, botPts, botCtrl))
     );
   }
 
   const grid = el("div", "reveal-grid");
   for (const who of [
-    { seat: snap.humanSeat, cls: "you", label: "You", pts: youPts, ctrl: youCtrl },
-    { seat: snap.botSeat, cls: "bot", label: "Bot", pts: botPts, ctrl: botCtrl },
+    { seat: snap.humanSeat, cls: "you", label: t.you, pts: youPts, ctrl: youCtrl },
+    { seat: snap.botSeat, cls: "bot", label: t.bot, pts: botPts, ctrl: botCtrl },
   ]) {
     const col = el("div", `reveal-col ${who.cls}`);
     col.append(
       el("div", `player-tag ${who.cls}`, who.label),
-      el("div", "reveal-score", `${who.pts} pts`)
+      el("div", "reveal-score", t.ptsUnit(who.pts))
     );
 
     const secRow = el("div", "reveal-row");
-    secRow.appendChild(el("span", undefined, "Secret"));
+    secRow.appendChild(el("span", undefined, t.secretLabel));
     const secCard = rev.secrets[who.seat];
     if (secCard) secRow.appendChild(cardThumb(secCard, true));
     col.appendChild(secRow);
 
     const discRow = el("div", "reveal-row");
-    discRow.appendChild(el("span", undefined, "Discards"));
+    discRow.appendChild(el("span", undefined, t.discardsLabel));
     const discCards = rev.discards[who.seat] ?? [];
     const dt = el("div", "thumb-group");
     for (const c of discCards) dt.appendChild(cardThumb(c));
@@ -662,7 +812,7 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
   }
   card.appendChild(grid);
 
-  const viewBoardBtn = el("button", "btn-secondary", "View Board");
+  const viewBoardBtn = el("button", "btn-secondary", t.viewBoard);
   viewBoardBtn.type = "button";
   viewBoardBtn.addEventListener("click", () => {
     revealHidden = true;
@@ -671,13 +821,13 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
 
   if (snap.phase === "match_over") {
     const row = el("div", "dock-actions");
-    const menuBtn = el("button", "btn-secondary", "Settings");
+    const menuBtn = el("button", "btn-secondary", t.home);
     menuBtn.type = "button";
     menuBtn.addEventListener("click", () => {
       clearSelection();
       controller.openSetup();
     });
-    const rematchBtn = el("button", "btn-primary", "Rematch");
+    const rematchBtn = el("button", "btn-primary", t.rematch);
     rematchBtn.type = "button";
     rematchBtn.addEventListener("click", () => {
       clearSelection();
@@ -687,7 +837,7 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
     card.appendChild(row);
   } else {
     const row = el("div", "dock-actions");
-    const nextBtn = el("button", "btn-primary", "Next Round");
+    const nextBtn = el("button", "btn-primary", t.nextRound);
     nextBtn.type = "button";
     nextBtn.addEventListener("click", () => {
       clearSelection();
@@ -702,6 +852,7 @@ function renderRevealModal(snap: ControllerSnapshot): HTMLElement | null {
 }
 
 function render(snap: ControllerSnapshot): void {
+  const t = STRINGS[lang];
   appEl.innerHTML = "";
 
   if (snap.phase !== lastRenderedPhase) {
@@ -709,9 +860,21 @@ function render(snap: ControllerSnapshot): void {
     revealHidden = false;
   }
 
+  const appendRulesIfOpen = (): void => {
+    if (rulesOpen) {
+      appEl.appendChild(
+        renderRulesModal(lang, () => {
+          rulesOpen = false;
+          render(controller.getSnapshot());
+        })
+      );
+    }
+  };
+
   if (snap.phase === "setup" || !snap.state) {
     lastRenderedTurnKey = "";
     appEl.appendChild(renderSetup(snap));
+    appendRulesIfOpen();
     return;
   }
 
@@ -745,28 +908,46 @@ function render(snap: ControllerSnapshot): void {
 
   // Top bar
   const topBar = el("header", "top-bar");
-  topBar.appendChild(el("div", "round-badge", `Round ${boardRoundNumber + 1}`));
+  topBar.appendChild(el("div", "round-badge", t.roundLabel(boardRoundNumber + 1)));
   const scoreRow = el("div", "score-row");
   const youPill = el("span", "score-pill you");
   youPill.append(
-    document.createTextNode(`You ${snap.matchScores.points[you]}`),
+    document.createTextNode(`${t.you} ${snap.matchScores.points[you]}`),
     el("span", "score-sub", `(${snap.matchScores.controlled[you]})`)
   );
   const botPill = el("span", "score-pill bot");
   botPill.append(
-    document.createTextNode(`Bot ${snap.matchScores.points[bot]}`),
+    document.createTextNode(`${t.bot} ${snap.matchScores.points[bot]}`),
     el("span", "score-sub", `(${snap.matchScores.controlled[bot]})`)
   );
   scoreRow.append(youPill, botPill);
   topBar.appendChild(scoreRow);
 
-  const menuBtn = el("button", "icon-btn", "Home");
+  const topActions = el("div", "top-bar-actions");
+  if (GITHUB_REPO_URL) {
+    topActions.appendChild(createGithubLink(t.githubLink));
+  }
+  const langBtn = el("button", "icon-btn", t.langToggleLabel);
+  langBtn.type = "button";
+  langBtn.title = t.langToggleAria;
+  langBtn.setAttribute("aria-label", t.langToggleAria);
+  langBtn.addEventListener("click", toggleLang);
+  const rulesBtn = el("button", "icon-btn square", "?");
+  rulesBtn.type = "button";
+  rulesBtn.title = t.rulesAria;
+  rulesBtn.setAttribute("aria-label", t.rulesAria);
+  rulesBtn.addEventListener("click", () => {
+    rulesOpen = true;
+    render(controller.getSnapshot());
+  });
+  const menuBtn = el("button", "icon-btn", t.home);
   menuBtn.type = "button";
   menuBtn.addEventListener("click", () => {
     clearSelection();
     controller.openSetup();
   });
-  topBar.appendChild(menuBtn);
+  topActions.append(langBtn, rulesBtn, menuBtn);
+  topBar.appendChild(topActions);
   shell.appendChild(topBar);
 
   // Bot strip: single row [backs | S/D stash column | 2x2 tokens]
@@ -776,17 +957,17 @@ function render(snap: ControllerSnapshot): void {
   );
   const botHandRow = el("div", "bot-hand-row");
   const backs = el("div", "bot-backs");
+  const botHandLen = state.hands[bot].length;
   if (!isRevealPhase) {
-    for (let i = 0; i < state.hands[bot].length; i++) {
-      const img = el("img", "mini-back");
-      img.src = CARD_BACK_URL;
-      img.alt = "Bot card";
-      backs.appendChild(img);
-    }
+    backs.appendChild(el("span", "bot-hand-count", t.botHandCount(botHandLen)));
+    const img = el("img", "mini-back");
+    img.src = CARD_BACK_URL;
+    img.alt = t.botCardAlt;
+    backs.appendChild(img);
   }
   botHandRow.appendChild(backs);
   botHandRow.appendChild(
-    renderStashColumn(boardSecrets[bot], boardDiscards[bot], isRevealPhase, "bot-stash", "Bot")
+    renderStashColumn(boardSecrets[bot], boardDiscards[bot], isRevealPhase, "bot-stash", t.bot)
   );
   const botTokens = renderTokenPills(boardTokensUsed[bot], false, 0, true);
   botTokens.classList.add("bot-tokens");
@@ -800,6 +981,7 @@ function render(snap: ControllerSnapshot): void {
   for (let i = 0; i < NUM_GEISHAS; i++) {
     const code = CARDS[i];
     const meta = CARD_META[code];
+    const itemLabel = getCardLabel(lang, code);
     const fav = boardFavor[i];
     const favBot = (bot === 0 && fav === -1) || (bot === 1 && fav === 1);
     const favYou = (you === 0 && fav === -1) || (you === 1 && fav === 1);
@@ -813,19 +995,19 @@ function render(snap: ControllerSnapshot): void {
     const cardBox = el("div", "lane-card-box");
     cardBox.style.setProperty("--lane-accent", meta.accent);
     cardBox.style.setProperty("--lane-tint", meta.tint);
-    cardBox.title = `${meta.label} (${meta.points} pts)`;
+    cardBox.title = `${itemLabel} (${t.ptsUnit(meta.points)})`;
     const img = document.createElement("img");
     img.src = meta.iconUrl;
-    img.alt = `${meta.label} (${meta.points})`;
+    img.alt = `${itemLabel} (${meta.points})`;
     cardBox.appendChild(img);
     cardBox.appendChild(el("span", "lane-points", String(meta.points)));
     if (favBot) {
       const dot = el("span", "favor-dot bot");
-      dot.setAttribute("aria-label", "Bot favor");
+      dot.setAttribute("aria-label", t.botFavorAria);
       cardBox.appendChild(dot);
     } else if (favYou) {
       const dot = el("span", "favor-dot you");
-      dot.setAttribute("aria-label", "Your favor");
+      dot.setAttribute("aria-label", t.youFavorAria);
       cardBox.appendChild(dot);
     }
     lane.appendChild(cardBox);
@@ -837,13 +1019,12 @@ function render(snap: ControllerSnapshot): void {
   shell.appendChild(boardWrap);
 
   // Last move ticker
+  const logText = snap.lastLogEvent ? formatLogEvent(lang, snap.lastLogEvent) : snap.lastLog;
   shell.appendChild(
     el(
       "div",
       isRevealPhase ? "board-note" : "last-log",
-      isRevealPhase
-        ? `Final Round ${boardRoundNumber + 1} board (includes revealed Secrets)`
-        : snap.lastLog
+      isRevealPhase ? t.finalBoardNote(boardRoundNumber + 1) : logText
     )
   );
 
@@ -862,7 +1043,7 @@ function render(snap: ControllerSnapshot): void {
     boardDiscards[you],
     true,
     "dock-stash",
-    "Secret"
+    t.you
   );
 
   const dockBody = el("div", "dock-body");
@@ -886,7 +1067,7 @@ function render(snap: ControllerSnapshot): void {
     btn.disabled = !canPickCards;
     const img = document.createElement("img");
     img.src = CARD_META[item.card].imageUrl;
-    img.alt = `${CARD_META[item.card].label} (${CARD_META[item.card].points})`;
+    img.alt = `${getCardLabel(lang, item.card)} (${CARD_META[item.card].points})`;
     btn.appendChild(img);
     if (isSel) {
       const badge = inLeft ? "L" : inRight ? "R" : "✓";
@@ -935,7 +1116,7 @@ function render(snap: ControllerSnapshot): void {
 
   const pendingActionId = isNormalActionTurn ? buildPendingActionId(hand) : null;
   const actionsRow = el("div", "dock-actions");
-  const clearBtn = el("button", "btn-secondary", "Clear");
+  const clearBtn = el("button", "btn-secondary", t.clear);
   clearBtn.type = "button";
   clearBtn.disabled = !isNormalActionTurn || totalPickedCount() === 0;
   clearBtn.addEventListener("click", () => {
@@ -943,7 +1124,7 @@ function render(snap: ControllerSnapshot): void {
     render(controller.getSnapshot());
   });
 
-  const confirmBtn = el("button", "btn-primary", "Play");
+  const confirmBtn = el("button", "btn-primary", t.play);
   confirmBtn.type = "button";
   confirmBtn.disabled = !isNormalActionTurn || pendingActionId === null;
   confirmBtn.addEventListener("click", () => {
@@ -961,6 +1142,7 @@ function render(snap: ControllerSnapshot): void {
 
   const modal = renderRevealModal(snap);
   if (modal) appEl.appendChild(modal);
+  appendRulesIfOpen();
 }
 
 // Initial render + warm up the bot model quietly in the Web Worker.

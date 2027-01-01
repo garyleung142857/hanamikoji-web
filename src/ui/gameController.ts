@@ -11,6 +11,7 @@ import {
 } from "../core/constants";
 import { HanamikojiState, type SerializedHanamikojiState } from "../core/engine";
 import { CARD_META } from "./cardArt";
+import type { LogEvent } from "./i18n";
 import {
   type BotStatus,
   DEFAULT_MODEL_ID,
@@ -23,9 +24,9 @@ import {
 
 const SETTINGS_KEY = "hanamikoji_web_settings_v1";
 const SAVE_KEY = "hanamikoji_web_save_v1";
-const ACTION_PAUSE_MS = 500;
-const DRAW_PAUSE_MS = 500;
-const CHOICE_HIGHLIGHT_MS = 650;
+const ACTION_PAUSE_MS = 1000;
+const DRAW_PAUSE_MS = 1000;
+const CHOICE_HIGHLIGHT_MS = 1000;
 
 export type OfferHighlight =
   | { by: "bot" | "human"; kind: "gift"; cards: Card[]; chosenIdx: number }
@@ -38,6 +39,7 @@ interface SavedMatch {
   state: SerializedHanamikojiState;
   botEvents: PovEvent[];
   lastLog: string;
+  lastLogEvent?: LogEvent | null;
   reveal: RoundRevealSummary | null;
   lastThinkMs: number | null;
 }
@@ -114,6 +116,7 @@ function loadSavedMatch(): SavedMatch | null {
       state: parsed.state,
       botEvents: parsed.botEvents,
       lastLog: parsed.lastLog,
+      lastLogEvent: parsed.lastLogEvent ?? null,
       reveal: parsed.reveal ?? null,
       lastThinkMs: typeof parsed.lastThinkMs === "number" ? parsed.lastThinkMs : null,
     };
@@ -187,7 +190,9 @@ export interface ControllerSnapshot {
   botStatus: BotStatus;
   offerHighlight: OfferHighlight | null;
   lastLog: string;
+  lastLogEvent: LogEvent | null;
   errorMessage: string | null;
+  errorCode: "illegal_move" | "worker_error" | null;
   reveal: RoundRevealSummary | null;
   lastThinkMs: number | null;
   matchWinner: number | null; // 0, 1, or null
@@ -204,7 +209,9 @@ export class GameController {
   private botStatus: BotStatus = { kind: "idle", label: "" };
   private offerHighlight: OfferHighlight | null = null;
   private lastLog = "";
+  private lastLogEvent: LogEvent | null = null;
   private errorMessage: string | null = null;
+  private errorCode: "illegal_move" | "worker_error" | null = null;
   private reveal: RoundRevealSummary | null = null;
   private lastThinkMs: number | null = null;
   private matchWinner: number | null = null;
@@ -227,6 +234,7 @@ export class GameController {
       this.state = HanamikojiState.fromJSON(saved.state);
       this.botEvents = saved.botEvents;
       this.lastLog = saved.lastLog;
+      this.lastLogEvent = saved.lastLogEvent ?? null;
       this.reveal = saved.reveal;
       this.lastThinkMs = saved.lastThinkMs;
     }
@@ -253,7 +261,8 @@ export class GameController {
       this.handleWorkerMessage(event.data);
     };
     worker.onerror = (err) => {
-      this.errorMessage = `Bot worker error: ${err.message || "unknown error"}`;
+      this.errorMessage = err.message || "unknown error";
+      this.errorCode = "worker_error";
       this.botStatus = { kind: "idle", label: "" };
       this.activeRequestId = null;
       this.emit();
@@ -287,6 +296,7 @@ export class GameController {
     }
     this.phase = "setup";
     this.errorMessage = null;
+    this.errorCode = null;
     this.emit();
   }
 
@@ -294,6 +304,7 @@ export class GameController {
     if (!this.state || !this.savedPhase) return;
     this.cancelPendingSteps();
     this.errorMessage = null;
+    this.errorCode = null;
     this.phase = this.savedPhase;
     this.emit();
     if (this.phase === "playing") {
@@ -304,6 +315,7 @@ export class GameController {
   startMatch(): void {
     this.cancelPendingSteps();
     this.errorMessage = null;
+    this.errorCode = null;
     this.reveal = null;
     this.matchWinner = null;
     this.lastThinkMs = null;
@@ -347,6 +359,7 @@ export class GameController {
       state: this.state.toJSON(),
       botEvents: this.botEvents,
       lastLog: this.lastLog,
+      lastLogEvent: this.lastLogEvent,
       reveal: this.reveal,
       lastThinkMs: this.lastThinkMs,
     });
@@ -366,6 +379,11 @@ export class GameController {
         botHand: state.hands[this.botSeat].slice(),
       },
     ];
+    this.lastLogEvent = {
+      kind: "round_start",
+      roundNumber: state.roundNumber,
+      humanStarts: state.startPlayerId === this.humanSeat,
+    };
     this.lastLog =
       state.startPlayerId === this.humanSeat
         ? `Round ${state.roundNumber + 1} — You start`
@@ -397,6 +415,9 @@ export class GameController {
       const humanHand = state.hands[this.humanSeat];
       const drawn = humanHand[humanHand.length - 1];
       if (drawn) {
+        if (this.lastLogEvent) {
+          this.lastLogEvent = { ...this.lastLogEvent, humanDrew: drawn };
+        }
         const note = `You drew ${CARD_META[drawn].label}`;
         this.lastLog = this.lastLog ? `${this.lastLog} · ${note}` : note;
       }
@@ -487,11 +508,13 @@ export class GameController {
     const legal = this.state.legalActions(this.humanSeat);
     if (!legal.includes(actionId)) {
       this.errorMessage = "That move is not legal right now.";
+      this.errorCode = "illegal_move";
       this.emit();
       return;
     }
 
     this.errorMessage = null;
+    this.errorCode = null;
     const { actionType, choices } = decodeAction(actionId);
 
     const commitHumanMove = (): void => {
@@ -505,6 +528,7 @@ export class GameController {
       } else {
         this.botEvents.push({ kind: "opp_public_action", actionId });
       }
+      this.lastLogEvent = { kind: "action", byHuman: true, actionId };
       this.lastLog = describeAction("You", actionId, true);
       this.applyActionOnly(actionId);
       this.persistCurrentMatch();
@@ -519,6 +543,7 @@ export class GameController {
           ? chosenGiftIdx
           : cards.indexOf(choices[0] as Card);
       this.offerHighlight = { by: "human", kind: "gift", cards, chosenIdx };
+      this.lastLogEvent = { kind: "action", byHuman: true, actionId };
       this.lastLog = describeAction("You", actionId, true);
       this.emit();
       this.pendingStepTimer = window.setTimeout(() => {
@@ -535,6 +560,7 @@ export class GameController {
       ];
       const chosenSide = choices[0] === "L" ? "L" : "R";
       this.offerHighlight = { by: "human", kind: "competition", piles, chosenSide };
+      this.lastLogEvent = { kind: "action", byHuman: true, actionId };
       this.lastLog = describeAction("You", actionId, true);
       this.emit();
       this.pendingStepTimer = window.setTimeout(() => {
@@ -580,6 +606,7 @@ export class GameController {
 
     this.botStatus = {
       kind: "thinking",
+      code: preset.simulations > 0 ? "thinking" : "choosing",
       label: preset.simulations > 0 ? "Thinking…" : "Choosing…",
       progress: 0,
     };
@@ -615,6 +642,7 @@ export class GameController {
       } else {
         this.botStatus = {
           kind: "loading",
+          code: msg.phase === "registry" ? "preparing" : "loading_model",
           label: msg.phase === "registry" ? "Preparing bot…" : "Loading model…",
         };
       }
@@ -627,6 +655,9 @@ export class GameController {
       const frac = msg.total > 0 ? msg.done / msg.total : 0;
       this.botStatus = {
         kind: "thinking",
+        code: msg.phase === "belief" ? "belief" : "search",
+        done: msg.done,
+        total: msg.total,
         label:
           msg.phase === "belief"
             ? `Reading hand (${msg.done}/${msg.total})`
@@ -642,6 +673,7 @@ export class GameController {
       this.activeRequestId = null;
       this.botStatus = { kind: "idle", label: "" };
       this.errorMessage = msg.message;
+      this.errorCode = "worker_error";
       this.emit();
       return;
     }
@@ -661,6 +693,7 @@ export class GameController {
           if (this.state.currentPlayer() !== this.botSeat) return;
           this.offerHighlight = null;
           this.botEvents.push({ kind: "pov_action", actionId: msg.actionId });
+          this.lastLogEvent = { kind: "action", byHuman: false, actionId: msg.actionId };
           this.lastLog = describeAction("Bot", msg.actionId, false);
           this.applyActionOnly(msg.actionId);
           this.persistCurrentMatch();
@@ -676,6 +709,7 @@ export class GameController {
           const cards = this.state.giftChoices.slice();
           const chosenIdx = cards.indexOf(decoded.choices[0] as Card);
           this.offerHighlight = { by: "bot", kind: "gift", cards, chosenIdx };
+          this.lastLogEvent = { kind: "action", byHuman: false, actionId: msg.actionId };
           this.lastLog = describeAction("Bot", msg.actionId, false);
           this.emit();
           this.pendingStepTimer = window.setTimeout(() => {
@@ -694,6 +728,7 @@ export class GameController {
           ];
           const chosenSide = decoded.choices[0] === "L" ? "L" : "R";
           this.offerHighlight = { by: "bot", kind: "competition", piles, chosenSide };
+          this.lastLogEvent = { kind: "action", byHuman: false, actionId: msg.actionId };
           this.lastLog = describeAction("Bot", msg.actionId, false);
           this.emit();
           this.pendingStepTimer = window.setTimeout(() => {
@@ -720,7 +755,9 @@ export class GameController {
       botStatus: this.botStatus,
       offerHighlight: this.offerHighlight,
       lastLog: this.lastLog,
+      lastLogEvent: this.lastLogEvent,
       errorMessage: this.errorMessage,
+      errorCode: this.errorCode,
       reveal: this.reveal,
       lastThinkMs: this.lastThinkMs,
       matchWinner: this.matchWinner,

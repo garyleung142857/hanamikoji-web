@@ -71,6 +71,9 @@ export interface RoundRevealSummary {
 export interface BotStatus {
   kind: "idle" | "loading" | "thinking";
   label: string;
+  code?: "preparing" | "loading_model" | "choosing" | "thinking" | "belief" | "search";
+  done?: number;
+  total?: number;
   progress?: number; // 0..1
 }
 

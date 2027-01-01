@@ -4,15 +4,47 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#f5f0e6" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c4565e'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23fdfaf4' font-family='sans-serif' font-weight='bold'%3EH%3C/text%3E%3C/svg%3E"
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <title>Spinach-koji - vs Bot</title>
+    <meta
+      name="description"
+      content="Spinach-koji (菠菜小路) is a free browser-based 2-player card game adapted from Hanamikoji (花見小路). Play locally against an AI bot with zero servers required."
     />
-    <title>Hanamikoji — vs Bot</title>
+    <link rel="canonical" href="https://garyleung142857.github.io/hanamikoji-web/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Spinach-koji (菠菜小路) — Hanamikoji AI Bot" />
+    <meta
+      property="og:description"
+      content="Play Spinach-koji (菠菜小路), a browser-based card game adapted from Hanamikoji (花見小路), locally against an AI bot."
+    />
+    <meta property="og:url" content="https://garyleung142857.github.io/hanamikoji-web/" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "Spinach-koji",
+        "alternateName": ["菠菜小路", "Spinach Lane"],
+        "description": "A free browser-based 2-player deduction card game adapted from Hanamikoji (花見小路), playable locally against an AI bot.",
+        "url": "https://garyleung142857.github.io/hanamikoji-web/",
+        "genre": ["Card Game", "Strategy", "Board Game"],
+        "gamePlatform": "Web Browser",
+        "playMode": "SinglePlayer",
+        "numberOfPlayers": 1,
+        "inLanguage": ["en", "zh-Hant"],
+        "isBasedOn": {
+          "@type": "Game",
+          "name": "Hanamikoji",
+          "alternateName": "花見小路",
+          "sameAs": "https://boardgamegeek.com/boardgame/158600/hanamikoji"
+        }
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      Spinach-koji (菠菜小路) is a browser-based 2-player card game adapted from Hanamikoji (花見小路). Enable JavaScript to play against the AI bot.
+    </noscript>
     <script type="module" src="/src/ui/app.ts"></script>
   </body>
 </html>

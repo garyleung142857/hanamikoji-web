@@ -14,6 +14,9 @@ import icon4 from "./items/icon_4.png";
 import icon5 from "./items/icon_5.png";
 import icon6 from "./items/icon_6.png";
 import icon7 from "./items/icon_7.png";
+import spinachAvatar from "./spinach_avatar.jpg";
+
+export const SPINACH_AVATAR_URL: string = spinachAvatar;
 
 export interface CardMeta {
   code: Card;
@@ -31,7 +34,7 @@ export const CARD_META: Record<Card, CardMeta> = {
   A: {
     code: "A",
     points: 2,
-    label: "Synth",
+    label: "Piano",
     accent: "#5e8f91",
     tint: "#dff0f0",
     imageUrl: item1,
@@ -67,7 +70,7 @@ export const CARD_META: Record<Card, CardMeta> = {
   E: {
     code: "E",
     points: 3,
-    label: "Hammock",
+    label: "Box",
     accent: "#5f7894",
     tint: "#dfe8f2",
     imageUrl: item5,
