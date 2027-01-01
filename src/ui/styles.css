@@ -539,18 +539,46 @@ button:disabled {
   font-weight: 500;
 }
 
+.tray-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tray-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.tray-hint {
+  text-align: center;
+  font-size: 0.72rem;
+}
+
+.action-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
 .gift-row {
   display: flex;
   justify-content: center;
   align-items: center;
   gap: 8px;
   padding: 2px 0;
-}
-
-.gift-row.with-confirm,
-.comp-respond-row.with-confirm {
-  justify-content: space-around;
-  gap: 12px;
+  width: 100%;
 }
 
 .offer-choices {
@@ -561,13 +589,14 @@ button:disabled {
 
 .offer-choices.gift {
   align-items: center;
-  flex: 0 1 auto;
+  justify-content: center;
+  width: 100%;
 }
 
 .offer-choices.comp {
   align-items: stretch;
   justify-content: center;
-  flex: 1 1 auto;
+  width: 100%;
   max-width: 260px;
 }
 
@@ -649,6 +678,8 @@ button:disabled {
   align-items: stretch;
   gap: 8px;
   padding: 2px 0;
+  width: 100%;
+  max-width: 260px;
 }
 
 .pile-btn {
@@ -722,14 +753,58 @@ button:disabled {
   color: var(--ink-soft);
 }
 
+.action-build-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.action-slot {
+  flex: 0 1 60px;
+  width: 60px;
+  min-width: 0;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-card);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.action-slot.empty {
+  border: 1.5px dashed var(--border);
+  background: rgba(35, 32, 28, 0.03);
+}
+
+.action-slot.filled {
+  border: 0;
+  background: #fff;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.action-slot.filled img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .comp-build-row {
   display: flex;
   justify-content: center;
-  gap: 12px;
+  gap: 8px;
   padding: 2px 0;
+  width: 100%;
+  max-width: 240px;
 }
 
 .comp-build-pile {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 112px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -768,11 +843,16 @@ button:disabled {
 
 .comp-build-slots {
   display: flex;
+  justify-content: center;
   gap: 6px;
+  width: 100%;
 }
 
 .comp-slot {
-  width: 44px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 44px;
+  height: auto;
   aspect-ratio: 2 / 3;
   border-radius: var(--radius-card);
   padding: 0;
@@ -790,14 +870,10 @@ button:disabled {
 }
 
 .comp-slot.filled {
-  border: 2px solid var(--pile-left);
+  border: 0;
   background: #fff;
   overflow: hidden;
   box-shadow: var(--shadow-sm);
-}
-
-.comp-build-pile.right .comp-slot.filled {
-  border-color: var(--pile-right);
 }
 
 .comp-slot.filled img {
@@ -1034,16 +1110,14 @@ button:disabled {
 }
 
 .hand-card.selected {
-  transform: translateY(-14px);
-  box-shadow: 0 0 0 2.5px var(--you), 0 8px 14px rgba(196, 86, 94, 0.28);
+  transform: translateY(4px) scale(0.96);
+  background: var(--bg);
+  box-shadow: none;
 }
 
-.hand-card.selected.left-pile {
-  box-shadow: 0 0 0 2.5px var(--pile-left), 0 8px 14px rgba(47, 133, 90, 0.28);
-}
-
-.hand-card.selected.right-pile {
-  box-shadow: 0 0 0 2.5px var(--pile-right), 0 8px 14px rgba(201, 111, 27, 0.28);
+.hand-card.selected img {
+  opacity: 0.24;
+  filter: grayscale(0.75);
 }
 
 .hand-card-check {
@@ -1078,19 +1152,11 @@ button:disabled {
   gap: 4px;
 }
 
-.dock-controls .btn-primary {
-  flex: 1.2;
+.dock-controls .dock-clear-btn {
+  width: 100%;
   min-height: 32px;
-  padding: 4px 6px;
-  font-size: 0.78rem;
-  border-radius: var(--radius-sm);
-}
-
-.dock-controls .btn-secondary {
-  flex: 1;
-  min-height: 32px;
-  padding: 2px 4px;
-  font-size: 0.74rem;
+  padding: 2px 6px;
+  font-size: 0.76rem;
   border-radius: var(--radius-sm);
 }
 
@@ -1118,6 +1184,7 @@ button:disabled {
 .offer-confirm-btn {
   flex: 0 0 auto;
   align-self: center;
+  min-width: 78px;
   min-height: 40px;
   padding: 0 12px;
   font-size: 0.84rem;
@@ -1677,14 +1744,7 @@ button:disabled {
     flex-direction: row;
   }
 
-  .dock-controls .btn-primary {
-    flex: 1.4;
-    min-height: 36px;
-    font-size: 0.82rem;
-  }
-
-  .dock-controls .btn-secondary {
-    flex: 1;
+  .dock-controls .dock-clear-btn {
     min-height: 36px;
     font-size: 0.8rem;
   }
@@ -1693,6 +1753,18 @@ button:disabled {
     --card-w: 78px;
     --card-gap: 6px;
     min-height: 126px;
+  }
+
+  .comp-build-row {
+    max-width: 280px;
+  }
+
+  .comp-build-pile {
+    max-width: 134px;
+  }
+
+  .comp-slot {
+    max-width: 50px;
   }
 
   .lane-count {

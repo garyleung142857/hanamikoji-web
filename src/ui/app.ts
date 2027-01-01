@@ -414,6 +414,91 @@ function renderSetup(snap: ControllerSnapshot): HTMLElement {
   return card;
 }
 
+function createTrayConfirmBtn(
+  label: string,
+  disabled: boolean,
+  onClick?: () => void
+): HTMLButtonElement {
+  const btn = el("button", "btn-primary offer-confirm-btn", label);
+  btn.type = "button";
+  btn.disabled = disabled;
+  if (onClick) btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function appendTrayMain(
+  tray: HTMLElement,
+  content: HTMLElement | null,
+  confirmBtn: HTMLButtonElement
+): void {
+  const main = el("div", "tray-main");
+  const body = el("div", "tray-content");
+  if (content) body.appendChild(content);
+  main.append(body, confirmBtn);
+  tray.appendChild(main);
+}
+
+function renderActionPreviewSlots(selectedToken: ActionType, hand: readonly Card[]): HTMLElement {
+  const t = STRINGS[lang];
+  if (selectedToken === ActionType.COMPETITION) {
+    const wrap = el("div", "action-preview-wrap");
+    const preview = el("div", "comp-build-row");
+    for (const pile of [
+      { cls: "left", short: "L", list: compLeftIndices },
+      { cls: "right", short: "R", list: compRightIndices },
+    ]) {
+      const box = el("div", `comp-build-pile ${pile.cls}`);
+      const slots = el("div", "comp-build-slots");
+      for (let k = 0; k < 2; k++) {
+        if (k < pile.list.length) {
+          const card = hand[pile.list[k]];
+          const slotBtn = el("button", "comp-slot filled");
+          slotBtn.type = "button";
+          slotBtn.title = t.removeCardTitle(getCardLabel(lang, card));
+          const img = setCardDims(document.createElement("img"));
+          img.src = CARD_META[card].imageUrl;
+          img.alt = `${getCardLabel(lang, card)} (${CARD_META[card].points})`;
+          slotBtn.appendChild(img);
+          slotBtn.addEventListener("click", () => {
+            pile.list.splice(k, 1);
+            render(controller.getSnapshot());
+          });
+          slots.appendChild(slotBtn);
+        } else {
+          slots.appendChild(el("div", "comp-slot empty", pile.short));
+        }
+      }
+      box.appendChild(slots);
+      preview.appendChild(box);
+    }
+    wrap.append(preview, el("div", "tray-sub tray-hint", t.compBuildHint));
+    return wrap;
+  }
+
+  const need = tokenNeedCount(selectedToken);
+  const row = el("div", "action-build-row");
+  for (let k = 0; k < need; k++) {
+    if (k < selectedCardIndices.length) {
+      const card = hand[selectedCardIndices[k]];
+      const slotBtn = el("button", "action-slot filled");
+      slotBtn.type = "button";
+      slotBtn.title = t.removeCardTitle(getCardLabel(lang, card));
+      const img = setCardDims(document.createElement("img"));
+      img.src = CARD_META[card].imageUrl;
+      img.alt = `${getCardLabel(lang, card)} (${CARD_META[card].points})`;
+      slotBtn.appendChild(img);
+      slotBtn.addEventListener("click", () => {
+        selectedCardIndices.splice(k, 1);
+        render(controller.getSnapshot());
+      });
+      row.appendChild(slotBtn);
+    } else {
+      row.appendChild(el("div", "action-slot empty"));
+    }
+  }
+  return row;
+}
+
 function renderActionTray(snap: ControllerSnapshot): HTMLElement {
   const t = STRINGS[lang];
   const state = snap.state!;
@@ -446,7 +531,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       box.appendChild(img);
       row.appendChild(box);
     });
-    tray.appendChild(row);
+    appendTrayMain(tray, row, createTrayConfirmBtn(t.choose, true));
     return tray;
   }
 
@@ -477,7 +562,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       box.appendChild(cardsWrap);
       row.appendChild(box);
     }
-    tray.appendChild(row);
+    appendTrayMain(tray, row, createTrayConfirmBtn(t.choose, true));
     return tray;
   }
 
@@ -504,7 +589,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
         box.appendChild(img);
         row.appendChild(box);
       }
-      tray.appendChild(row);
+      appendTrayMain(tray, row, createTrayConfirmBtn(t.choose, true));
       return tray;
     }
 
@@ -537,7 +622,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
         box.appendChild(cardsWrap);
         row.appendChild(box);
       }
-      tray.appendChild(row);
+      appendTrayMain(tray, row, createTrayConfirmBtn(t.choose, true));
       return tray;
     }
 
@@ -570,6 +655,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
             : "";
     if (sub) title.appendChild(el("span", "tray-sub", sub));
     tray.appendChild(title);
+    appendTrayMain(tray, null, createTrayConfirmBtn(t.play, true));
     return tray;
   }
 
@@ -581,7 +667,6 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
     title.append(el("span", undefined, t.chooseGift), el("span", "tray-sub", t.botKeepsTwo));
     tray.appendChild(title);
 
-    const row = el("div", "gift-row with-confirm");
     const choices = el("div", "offer-choices gift");
     state.giftChoices.forEach((face, idx) => {
       const isSelected = validIdx === idx;
@@ -599,17 +684,13 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       });
       choices.appendChild(btn);
     });
-    const confirmBtn = el("button", "btn-primary offer-confirm-btn", t.choose);
-    confirmBtn.type = "button";
-    confirmBtn.disabled = validIdx === null;
-    confirmBtn.addEventListener("click", () => {
+    const confirmBtn = createTrayConfirmBtn(t.choose, validIdx === null, () => {
       if (validIdx === null) return;
       const aid = encodeAction(ActionType.RESPOND_GIFT, [state.giftChoices![validIdx]]);
       clearSelection();
       controller.applyHumanAction(aid, validIdx);
     });
-    row.append(choices, confirmBtn);
-    tray.appendChild(row);
+    appendTrayMain(tray, choices, confirmBtn);
     return tray;
   }
 
@@ -619,7 +700,6 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
     title.append(el("span", undefined, t.choosePair), el("span", "tray-sub", t.botGetsOtherPair));
     tray.appendChild(title);
 
-    const row = el("div", "comp-respond-row with-confirm");
     const choices = el("div", "offer-choices comp");
     const [left, right] = state.competitionChoices;
     const opts: Array<{ side: "L" | "R"; cls: "left" | "right"; cards: Card[] }> = [
@@ -652,17 +732,13 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       });
       choices.appendChild(btn);
     }
-    const confirmBtn = el("button", "btn-primary offer-confirm-btn", t.choose);
-    confirmBtn.type = "button";
-    confirmBtn.disabled = pendingCompSide === null;
-    confirmBtn.addEventListener("click", () => {
+    const confirmBtn = createTrayConfirmBtn(t.choose, pendingCompSide === null, () => {
       if (pendingCompSide === null) return;
       const aid = encodeAction(ActionType.RESPOND_COMPETITION, [pendingCompSide]);
       clearSelection();
       controller.applyHumanAction(aid);
     });
-    row.append(choices, confirmBtn);
-    tray.appendChild(row);
+    appendTrayMain(tray, choices, confirmBtn);
     return tray;
   }
 
@@ -672,6 +748,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
     const title = el("div", "tray-title");
     title.append(el("span", undefined, t.selectToken), el("span", "tray-sub", t.thenPickCards));
     tray.appendChild(title);
+    appendTrayMain(tray, null, createTrayConfirmBtn(t.play, true));
     return tray;
   }
 
@@ -684,41 +761,13 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
   );
   tray.appendChild(title);
 
-  if (selectedToken === ActionType.COMPETITION) {
-    const preview = el("div", "comp-build-row");
-    for (const pile of [
-      { label: t.leftPile, cls: "left", short: "L", list: compLeftIndices },
-      { label: t.rightPile, cls: "right", short: "R", list: compRightIndices },
-    ]) {
-      const box = el("div", `comp-build-pile ${pile.cls}`);
-      const slots = el("div", "comp-build-slots");
-      for (let k = 0; k < 2; k++) {
-        if (k < pile.list.length) {
-          const card = hand[pile.list[k]];
-          const slotBtn = el("button", "comp-slot filled");
-          slotBtn.type = "button";
-          slotBtn.title = t.removeCardTitle(getCardLabel(lang, card));
-          const img = document.createElement("img");
-          img.src = CARD_META[card].imageUrl;
-          img.alt = `${getCardLabel(lang, card)} (${CARD_META[card].points})`;
-          slotBtn.appendChild(img);
-          slotBtn.addEventListener("click", () => {
-            pile.list.splice(k, 1);
-            render(controller.getSnapshot());
-          });
-          slots.appendChild(slotBtn);
-        } else {
-          const empty = el("div", "comp-slot empty", pile.short);
-          slots.appendChild(empty);
-        }
-      }
-      box.append(slots);
-      preview.appendChild(box);
-    }
-    tray.appendChild(preview);
-    tray.appendChild(el("div", "tray-sub", t.compBuildHint));
-  }
-
+  const pendingActionId = buildPendingActionId(hand);
+  const confirmBtn = createTrayConfirmBtn(t.play, pendingActionId === null, () => {
+    if (pendingActionId === null) return;
+    clearSelection();
+    controller.applyHumanAction(pendingActionId);
+  });
+  appendTrayMain(tray, renderActionPreviewSlots(selectedToken, hand), confirmBtn);
   return tray;
 }
 
@@ -1113,7 +1162,7 @@ function render(snap: ControllerSnapshot): void {
   dockBody.appendChild(handRow);
   dockBody.appendChild(yourStash);
 
-  // Right-hand compact controls: 2x2 action tokens + Clear/Play
+  // Right-hand compact controls: 2x2 action tokens + full-width Clear button
   const controls = el("div", "dock-controls");
   const tokenGrid = renderTokenPills(boardTokensUsed[you], isNormalActionTurn, hand.length, true);
   if (isNormalActionTurn && selectedToken === null) {
@@ -1121,26 +1170,21 @@ function render(snap: ControllerSnapshot): void {
   }
   controls.appendChild(tokenGrid);
 
-  const pendingActionId = isNormalActionTurn ? buildPendingActionId(hand) : null;
-  const actionsRow = el("div", "dock-actions");
-  const clearBtn = el("button", "btn-secondary", t.clear);
+  const isRespondTurn =
+    isHumanTurn && (state.giftChoices !== null || state.competitionChoices !== null);
+  const canClear =
+    (isNormalActionTurn && totalPickedCount() > 0) ||
+    (isRespondTurn && (pendingGiftIdx !== null || pendingCompSide !== null));
+  const clearBtn = el("button", "btn-secondary dock-clear-btn", t.clear);
   clearBtn.type = "button";
-  clearBtn.disabled = !isNormalActionTurn || totalPickedCount() === 0;
+  clearBtn.disabled = !canClear;
   clearBtn.addEventListener("click", () => {
     clearPickedCards();
+    pendingGiftIdx = null;
+    pendingCompSide = null;
     render(controller.getSnapshot());
   });
-
-  const confirmBtn = el("button", "btn-primary", t.play);
-  confirmBtn.type = "button";
-  confirmBtn.disabled = !isNormalActionTurn || pendingActionId === null;
-  confirmBtn.addEventListener("click", () => {
-    if (pendingActionId === null) return;
-    clearSelection();
-    controller.applyHumanAction(pendingActionId);
-  });
-  actionsRow.append(clearBtn, confirmBtn);
-  controls.appendChild(actionsRow);
+  controls.appendChild(clearBtn);
   dockBody.appendChild(controls);
 
   dock.appendChild(dockBody);
