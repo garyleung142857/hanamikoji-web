@@ -5,7 +5,7 @@ import {
   encodeAction,
   NUM_GEISHAS,
 } from "../core/constants";
-import { CARD_BACK_URL, CARD_META, SPINACH_AVATAR_URL } from "./cardArt";
+import { CARD_BACK_URL, CARD_META, preloadCardArt, SPINACH_AVATAR_URL } from "./cardArt";
 import { type ControllerSnapshot, GameController } from "./gameController";
 import {
   formatLogEvent,
@@ -165,8 +165,15 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+function setCardDims(img: HTMLImageElement): HTMLImageElement {
+  img.width = 300;
+  img.height = 450;
+  img.decoding = "sync";
+  return img;
+}
+
 function cardThumb(card: Card, large = false): HTMLImageElement {
-  const img = el("img", large ? "card-thumb lg" : "card-thumb");
+  const img = setCardDims(el("img", large ? "card-thumb lg" : "card-thumb"));
   img.src = CARD_META[card].imageUrl;
   img.alt = `${getCardLabel(lang, card)} (${CARD_META[card].points})`;
   return img;
@@ -433,7 +440,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
     const row = el("div", "gift-row");
     cards.forEach((face, idx) => {
       const box = el("div", `offer-card-static${idx === chosenIdx ? pickedCls : ""}`);
-      const img = document.createElement("img");
+      const img = setCardDims(document.createElement("img"));
       img.src = CARD_META[face].imageUrl;
       img.alt = `${getCardLabel(lang, face)} (${CARD_META[face].points})`;
       box.appendChild(img);
@@ -462,7 +469,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       );
       const cardsWrap = el("div", "pile-cards");
       for (const c of opt.cards) {
-        const img = document.createElement("img");
+        const img = setCardDims(document.createElement("img"));
         img.src = CARD_META[c].imageUrl;
         img.alt = `${getCardLabel(lang, c)} (${CARD_META[c].points})`;
         cardsWrap.appendChild(img);
@@ -491,7 +498,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       const row = el("div", "gift-row");
       for (const face of state.giftChoices) {
         const box = el("div", "offer-card-static");
-        const img = document.createElement("img");
+        const img = setCardDims(document.createElement("img"));
         img.src = CARD_META[face].imageUrl;
         img.alt = `${getCardLabel(lang, face)} (${CARD_META[face].points})`;
         box.appendChild(img);
@@ -522,7 +529,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
         const box = el("div", `pile-btn pile-static ${opt.cls}`);
         const cardsWrap = el("div", "pile-cards");
         for (const c of opt.cards) {
-          const img = document.createElement("img");
+          const img = setCardDims(document.createElement("img"));
           img.src = CARD_META[c].imageUrl;
           img.alt = `${getCardLabel(lang, c)} (${CARD_META[c].points})`;
           cardsWrap.appendChild(img);
@@ -582,7 +589,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       btn.type = "button";
       btn.setAttribute("aria-pressed", String(isSelected));
       btn.setAttribute("aria-label", t.takeCardAria(getCardLabel(lang, face), CARD_META[face].points));
-      const img = document.createElement("img");
+      const img = setCardDims(document.createElement("img"));
       img.src = CARD_META[face].imageUrl;
       img.alt = `${getCardLabel(lang, face)} (${CARD_META[face].points})`;
       btn.appendChild(img);
@@ -633,7 +640,7 @@ function renderActionTray(snap: ControllerSnapshot): HTMLElement {
       );
       const cardsWrap = el("div", "pile-cards");
       for (const c of opt.cards) {
-        const img = document.createElement("img");
+        const img = setCardDims(document.createElement("img"));
         img.src = CARD_META[c].imageUrl;
         img.alt = `${getCardLabel(lang, c)} (${CARD_META[c].points})`;
         cardsWrap.appendChild(img);
@@ -1065,7 +1072,7 @@ function render(snap: ControllerSnapshot): void {
     const btn = el("button", `hand-card${isSel ? ` selected${pileCls}` : ""}`);
     btn.type = "button";
     btn.disabled = !canPickCards;
-    const img = document.createElement("img");
+    const img = setCardDims(document.createElement("img"));
     img.src = CARD_META[item.card].imageUrl;
     img.alt = `${getCardLabel(lang, item.card)} (${CARD_META[item.card].points})`;
     btn.appendChild(img);
@@ -1145,6 +1152,7 @@ function render(snap: ControllerSnapshot): void {
   appendRulesIfOpen();
 }
 
-// Initial render + warm up the bot model quietly in the Web Worker.
+// Initial render + preload card artwork and warm up the bot model quietly in the Web Worker.
+preloadCardArt();
 render(controller.getSnapshot());
 controller.preload();
