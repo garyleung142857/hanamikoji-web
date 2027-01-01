@@ -868,29 +868,31 @@ function renderRevealTray(snap: ControllerSnapshot): HTMLElement {
   }
 
   if (isMatchOver) {
-    const btnStack = el("div", "tray-btn-stack");
-    const rematchBtn = createTrayConfirmBtn(t.rematch, false, () => {
-      clearSelection();
-      controller.startMatch();
-    });
-    const homeBtn = el("button", "btn-secondary offer-secondary-btn", t.home);
+    const actions = el("div", "reveal-actions");
+    const homeBtn = el("button", "btn-secondary reveal-action-btn", t.home);
     homeBtn.type = "button";
     homeBtn.addEventListener("click", () => {
       clearSelection();
       controller.openSetup();
     });
-    btnStack.append(rematchBtn, homeBtn);
-    const main = el("div", "tray-main");
-    const body = el("div", "tray-content");
-    body.appendChild(list);
-    main.append(body, btnStack);
-    tray.appendChild(main);
+    const rematchBtn = el("button", "btn-primary reveal-action-btn", t.rematch);
+    rematchBtn.type = "button";
+    rematchBtn.addEventListener("click", () => {
+      clearSelection();
+      controller.startMatch();
+    });
+    actions.append(homeBtn, rematchBtn);
+    tray.append(list, actions);
   } else {
-    const confirmBtn = createTrayConfirmBtn(t.nextRound, false, () => {
+    const actions = el("div", "reveal-actions");
+    const nextBtn = el("button", "btn-primary reveal-action-btn", t.nextRound);
+    nextBtn.type = "button";
+    nextBtn.addEventListener("click", () => {
       clearSelection();
       controller.startNextRound();
     });
-    appendTrayMain(tray, list, confirmBtn);
+    actions.appendChild(nextBtn);
+    tray.append(list, actions);
   }
   return tray;
 }

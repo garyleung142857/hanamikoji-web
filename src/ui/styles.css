@@ -1316,9 +1316,9 @@ button:disabled {
 }
 
 .spinach-avatar.winner-mascot {
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
   border-width: 2px;
   animation: winnerPop 320ms ease-out;
 }
@@ -1684,47 +1684,47 @@ button:disabled {
   text-align: center;
 }
 
-.tray-btn-stack {
-  flex: 0 0 auto;
+.reveal-actions {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-self: center;
-}
-
-.tray-btn-stack .offer-confirm-btn {
+  gap: 8px;
   width: 100%;
-  min-height: 36px;
+  margin-top: 2px;
 }
 
-.offer-secondary-btn {
-  min-width: 78px;
-  min-height: 34px;
-  padding: 0 12px;
-  font-size: 0.8rem;
-  white-space: nowrap;
+.reveal-actions .btn-primary {
+  flex: 1.4;
+}
+
+.reveal-actions .btn-secondary {
+  flex: 1;
+}
+
+.reveal-action-btn {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 0.86rem;
   border-radius: var(--radius-sm);
 }
 
 .reveal-inline {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   width: 100%;
 }
 
 .reveal-inline-row {
   display: grid;
-  grid-template-columns: 28px 36px minmax(0, 1fr);
+  grid-template-columns: 32px 44px minmax(0, 1fr);
   align-items: center;
-  gap: 5px;
-  padding: 3px 6px;
+  gap: 8px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--bg);
 }
 
 .reveal-inline.match-over .reveal-inline-row {
-  grid-template-columns: 28px 36px minmax(0, 1fr) 28px;
+  grid-template-columns: 32px 44px minmax(0, 1fr) 36px;
 }
 
 .reveal-inline-row.bot {
@@ -1744,12 +1744,12 @@ button:disabled {
 }
 
 .reveal-inline-row .player-tag {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   white-space: nowrap;
 }
 
 .reveal-inline-score {
-  font-size: 0.76rem;
+  font-size: 0.84rem;
   font-weight: 800;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -1758,7 +1758,7 @@ button:disabled {
 
 .reveal-inline-ctrl {
   margin-left: 2px;
-  font-size: 0.68rem;
+  font-size: 0.74rem;
   font-weight: 600;
   color: var(--ink-soft);
 }
@@ -1767,12 +1767,12 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 12px;
 }
 
 .reveal-inline-mascot-slot {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1781,52 +1781,55 @@ button:disabled {
 .reveal-inline-group {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 0.64rem;
+  gap: 4px;
+  font-size: 0.72rem;
   font-weight: 700;
   color: var(--ink-soft);
 }
 
 .reveal-inline-card {
-  width: 24px;
+  width: 36px;
   height: auto;
   aspect-ratio: 2 / 3;
-  border-radius: 3px;
+  border-radius: 4px;
   object-fit: cover;
   display: block;
   box-shadow: var(--shadow-sm);
 }
 
 @media (max-width: 359px) {
-  .offer-confirm-btn,
-  .offer-secondary-btn {
+  .offer-confirm-btn {
     min-width: 70px;
     padding: 0 8px;
   }
 
   .reveal-inline-row {
-    grid-template-columns: 24px 32px minmax(0, 1fr);
-    gap: 3px;
-    padding: 3px 4px;
+    grid-template-columns: 28px 38px minmax(0, 1fr);
+    gap: 6px;
+    padding: 5px 8px;
   }
 
   .reveal-inline.match-over .reveal-inline-row {
-    grid-template-columns: 24px 32px minmax(0, 1fr) 24px;
+    grid-template-columns: 28px 38px minmax(0, 1fr) 30px;
   }
 
   .reveal-inline-cards {
-    gap: 4px;
+    gap: 8px;
+  }
+
+  .reveal-inline-group {
+    gap: 3px;
   }
 
   .reveal-inline-card {
-    width: 19px;
+    width: 32px;
   }
 
   .reveal-inline-mascot-slot,
   .spinach-avatar.winner-mascot {
-    width: 24px;
-    height: 24px;
-    flex: 0 0 24px;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
   }
 }
 
@@ -1899,6 +1902,30 @@ button:disabled {
 
   .comp-slot {
     max-width: 50px;
+  }
+
+  .reveal-inline-row {
+    grid-template-columns: 44px 56px minmax(0, 1fr);
+    padding: 7px 14px;
+  }
+
+  .reveal-inline.match-over .reveal-inline-row {
+    grid-template-columns: 44px 56px minmax(0, 1fr) 44px;
+  }
+
+  .reveal-inline-cards {
+    gap: 18px;
+  }
+
+  .reveal-inline-card {
+    width: 44px;
+  }
+
+  .reveal-inline-mascot-slot,
+  .spinach-avatar.winner-mascot {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
   }
 
   .lane-count {
