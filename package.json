@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "bench:node": "node scripts/bench-onnx.mjs"
+    "bench:node": "node scripts/bench-onnx.mjs",
+    "eval:bots": "rolldown scripts/eval-bots.ts --platform node --format esm --external onnxruntime-web --file node_modules/.cache/eval-bots.mjs && node node_modules/.cache/eval-bots.mjs"
   },
   "dependencies": {
     "onnxruntime-web": "1.31.1"

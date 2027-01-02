@@ -1,47 +1,121 @@
-import type { BeliefMode } from "../ai/ismcts";
+import type { BeliefMode, RoundEndMode, ValueBiasKind } from "../ai/ismcts";
 import type { Card } from "../core/constants";
 
-export type DifficultyId = "instant" | "easy" | "standard" | "strong";
+export type DifficultyId =
+  | "chick"
+  | "goose"
+  | "dove"
+  | "parrot"
+  | "magpie"
+  | "sparrow"
+  | "hawk"
+  | "penguin"
+  | "swallow"
+  | "owl"
+  | "crow";
+
+export type BotEngineKind = "ismcts" | "heuristic" | "random";
 export type SeatPreference = "first" | "second" | "random";
 
 export interface DifficultyPreset {
   id: DifficultyId;
-  label: string;
-  subtitle: string;
+  engine: BotEngineKind;
   simulations: number;
   beliefMode: BeliefMode;
   useResponseMask: boolean;
+  temperature?: number;
+  policyEpsilon?: number;
+  preferNoChoice?: boolean;
+  valueBias?: ValueBiasKind;
+  valueBiasWeight?: number;
+  roundEndMode?: RoundEndMode;
 }
+
+export const DEFAULT_DIFFICULTY_ID: DifficultyId = "dove";
 
 export const DIFFICULTY_PRESETS: readonly DifficultyPreset[] = [
   {
-    id: "instant",
-    label: "Instant",
-    subtitle: "Policy net only (0 sims)",
+    id: "chick",
+    engine: "random",
     simulations: 0,
     beliefMode: "exact_uniform",
     useResponseMask: false,
   },
   {
-    id: "easy",
-    label: "Easy",
-    subtitle: "Uniform belief, 48 sims",
-    simulations: 48,
+    id: "goose",
+    engine: "heuristic",
+    simulations: 0,
     beliefMode: "exact_uniform",
     useResponseMask: false,
   },
   {
-    id: "standard",
-    label: "Standard",
-    subtitle: "Full-chain belief, 200 sims",
+    id: "dove",
+    engine: "ismcts",
+    simulations: 0,
+    beliefMode: "exact_uniform",
+    useResponseMask: false,
+    temperature: 1.0,
+    policyEpsilon: 0,
+  },
+  {
+    id: "parrot",
+    engine: "ismcts",
+    simulations: 120,
+    beliefMode: "exact_uniform",
+    useResponseMask: false,
+    preferNoChoice: true,
+  },
+  {
+    id: "magpie",
+    engine: "ismcts",
+    simulations: 120,
+    beliefMode: "exact_uniform",
+    useResponseMask: false,
+    valueBias: "high_cards",
+    valueBiasWeight: 1.0,
+  },
+  {
+    id: "sparrow",
+    engine: "ismcts",
+    simulations: 120,
+    beliefMode: "exact_uniform",
+    useResponseMask: false,
+    valueBias: "low_cards",
+    valueBiasWeight: 1.0,
+  },
+  {
+    id: "hawk",
+    engine: "ismcts",
+    simulations: 120,
+    beliefMode: "exact_uniform",
+    useResponseMask: false,
+    roundEndMode: "aggressive",
+  },
+  {
+    id: "penguin",
+    engine: "ismcts",
+    simulations: 120,
+    beliefMode: "exact_uniform",
+    useResponseMask: false,
+    roundEndMode: "defensive",
+  },
+  {
+    id: "swallow",
+    engine: "ismcts",
+    simulations: 120,
+    beliefMode: "exact_uniform",
+    useResponseMask: false,
+  },
+  {
+    id: "owl",
+    engine: "ismcts",
     simulations: 200,
     beliefMode: "full_chain",
     useResponseMask: false,
   },
   {
-    id: "strong",
-    label: "Strong",
-    subtitle: "Full-chain belief, 600 sims",
+    id: "crow",
+    engine: "ismcts",
     simulations: 600,
     beliefMode: "full_chain",
     useResponseMask: false,

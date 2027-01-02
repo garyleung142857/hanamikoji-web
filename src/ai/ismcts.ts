@@ -1,3 +1,10 @@
+import {
+  ActionType,
+  CARD_TO_IDX,
+  DECK_COUNTS_INIT,
+  decodeAction,
+  NUM_GEISHAS,
+} from "../core/constants";
 import type { HanamikojiState } from "../core/engine";
 import { fillObs80, OBS_DIM } from "../core/encoders/v2_80d";
 import {
@@ -24,6 +31,8 @@ import {
 import type { ModelRunner } from "./modelRunner";
 
 export type BeliefMode = "exact_uniform" | "full_chain" | "prior";
+export type ValueBiasKind = "none" | "high_cards" | "low_cards";
+export type RoundEndMode = "standard" | "aggressive" | "defensive";
 
 export interface ISMCTSConfig {
   simulations: number;
@@ -33,6 +42,11 @@ export interface ISMCTSConfig {
   maxHands: number;
   maxZPerWorld: number;
   temperature: number;
+  policyEpsilon?: number;
+  preferNoChoice?: boolean;
+  valueBias?: ValueBiasKind;
+  valueBiasWeight?: number;
+  roundEndMode?: RoundEndMode;
   likelihoodFloor: number;
   useResponseMask: boolean;
   rngSeed?: number;
@@ -46,9 +60,117 @@ export const DEFAULT_ISMCTS_CONFIG: ISMCTSConfig = {
   maxHands: 256,
   maxZPerWorld: 28,
   temperature: 0,
+  policyEpsilon: 0,
+  preferNoChoice: false,
+  valueBias: "none",
+  valueBiasWeight: 0.45,
+  roundEndMode: "standard",
   likelihoodFloor: 1e-4,
   useResponseMask: false,
 };
+
+/** True when a Gift offers 3 identical cards or a Competition splits into two identical pairs. */
+export function isNoChoiceOfferAction(actionId: number): boolean {
+  const { actionType, choices } = decodeAction(actionId);
+  if (actionType === ActionType.GIFT) {
+    return choices[0] === choices[1] && choices[1] === choices[2];
+  }
+  if (actionType === ActionType.COMPETITION) {
+    if (choices.length !== 4) return false;
+    const left = [choices[0], choices[1]].sort().join("");
+    const right = [choices[2], choices[3]].sort().join("");
+    return left === right;
+  }
+  return false;
+}
+
+const HIGH_CARD_WEIGHTS: readonly number[] = [0, 0, 0, 0, 0, 0.5, 1.0];
+const LOW_CARD_WEIGHTS: readonly number[] = [1.0, 1.0, 1.0, 0, 0, 0, 0];
+
+/**
+ * Symmetric, zero-sum heuristic bias in [-1, 1] from `player`'s perspective:
+ *   computeValueBias(s, 0, kind) === -computeValueBias(s, 1, kind)
+ */
+export function computeValueBias(
+  state: HanamikojiState,
+  player: number,
+  kind: ValueBiasKind
+): number {
+  if (kind === "none") return 0;
+  const weights = kind === "high_cards" ? HIGH_CARD_WEIGHTS : LOW_CARD_WEIGHTS;
+  const opp = 1 - player;
+  const secP = state.secrets[player] !== null ? CARD_TO_IDX[state.secrets[player]!] : -1;
+  const secO = state.secrets[opp] !== null ? CARD_TO_IDX[state.secrets[opp]!] : -1;
+
+  let diff = 0;
+  let denom = 0;
+  for (let i = 0; i < NUM_GEISHAS; i++) {
+    const w = weights[i];
+    if (w <= 0) continue;
+    const cntP = state.influences[player][i] + (secP === i ? 1 : 0);
+    const cntO = state.influences[opp][i] + (secO === i ? 1 : 0);
+    diff += w * (cntP - cntO);
+    denom += w * DECK_COUNTS_INIT[i];
+  }
+  if (denom <= 0) return 0;
+  const val = diff / denom;
+  return val < -1 ? -1 : val > 1 ? 1 : val;
+}
+
+/**
+ * Round-boundary reward (in player-0 perspective) for Aggressive / Defensive personas.
+ */
+export function evaluateRoundBoundary(
+  state: HanamikojiState,
+  pov: number,
+  vNextPov: number,
+  mode: RoundEndMode
+): number {
+  if (state.isTerminal()) return state.returns()[0];
+  let vPov: number;
+  if (mode === "aggressive") {
+    vPov = -0.75 + 0.25 * vNextPov;
+  } else if (mode === "defensive") {
+    vPov = 0.45 + 0.25 * vNextPov;
+  } else {
+    vPov = vNextPov;
+  }
+  const clamped = vPov < -1 ? -1 : vPov > 1 ? 1 : vPov;
+  return pov === 0 ? clamped : -clamped;
+}
+
+function maskedSoftmaxWithTemp(
+  logits: Float32Array,
+  offset: number,
+  legal: readonly number[],
+  temperature: number
+): Float64Array {
+  const n = legal.length;
+  const out = new Float64Array(n);
+  if (n === 0) return out;
+  const invT = 1 / temperature;
+  let maxZ = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const z = logits[offset + legal[i]] * invT;
+    if (z > maxZ) maxZ = z;
+  }
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const e = Math.exp(logits[offset + legal[i]] * invT - maxZ);
+    out[i] = e;
+    sum += e;
+  }
+  if (sum <= 0) {
+    out.fill(1 / n);
+    return out;
+  }
+  for (let i = 0; i < n; i++) out[i] /= sum;
+  return out;
+}
+
+function clamp1(x: number): number {
+  return x < -1 ? -1 : x > 1 ? 1 : x;
+}
 
 export interface ISMCTSResult {
   action: number;
@@ -277,19 +399,46 @@ export async function ismctsSearch(options: ISMCTSSearchOptions): Promise<ISMCTS
   const rootPriors = maskedSoftmaxFloat64(rootEval.logits, 0, legal);
   const rootNetVal = rootEval.value;
 
-  // Policy-only preset (Instant): 0 simulations -> argmax over masked prior (or temp sample).
+  // Policy-only preset (0 simulations): optional no-choice filter + true temp + epsilon mix.
   if (cfg.simulations <= 0) {
-    let action = legal[0];
-    if (cfg.temperature <= 1e-6) {
-      let bestP = -1;
+    const eps = cfg.policyEpsilon ?? 0;
+    const temp = cfg.temperature;
+    const noChoiceIdxs: number[] = [];
+    if (cfg.preferNoChoice) {
       for (let i = 0; i < legal.length; i++) {
-        if (rootPriors[i] > bestP) {
-          bestP = rootPriors[i];
-          action = legal[i];
+        if (isNoChoiceOfferAction(legal[i])) noChoiceIdxs.push(i);
+      }
+    }
+    const candIdxs = noChoiceIdxs.length > 0 ? noChoiceIdxs : legal.map((_, i) => i);
+    const candActions = candIdxs.map((i) => legal[i]);
+
+    let action = candActions[0];
+    if (temp <= 1e-6 && eps <= 0) {
+      let bestP = -1;
+      for (const idx of candIdxs) {
+        if (rootPriors[idx] > bestP) {
+          bestP = rootPriors[idx];
+          action = legal[idx];
         }
       }
     } else {
-      action = legal[sampleWeightedIndex(rootPriors, rng)];
+      const probs =
+        temp > 1e-6
+          ? maskedSoftmaxWithTemp(rootEval.logits, 0, candActions, temp)
+          : (() => {
+              const p = new Float64Array(candActions.length);
+              let best = 0;
+              for (let i = 1; i < candIdxs.length; i++) {
+                if (rootPriors[candIdxs[i]] > rootPriors[candIdxs[best]]) best = i;
+              }
+              p[best] = 1;
+              return p;
+            })();
+      if (eps > 0) {
+        const u = eps / candActions.length;
+        for (let i = 0; i < probs.length; i++) probs[i] = (1 - eps) * probs[i] + u;
+      }
+      action = candActions[sampleWeightedIndex(probs, rng)];
     }
     const visitProbs = new Float32Array(legal.length);
     for (let i = 0; i < legal.length; i++) visitProbs[i] = rootPriors[i];
@@ -358,11 +507,26 @@ export async function ismctsSearch(options: ISMCTSSearchOptions): Promise<ISMCTS
 
   const tSearch0 = performance.now();
   const root = new SearchNode(pov);
+  const rootRoundNumber = state.roundNumber;
+  const valueBiasKind: ValueBiasKind = cfg.valueBias ?? "none";
+  const valueBiasWeight = cfg.valueBiasWeight ?? 0.45;
+  const roundEndMode: RoundEndMode = cfg.roundEndMode ?? "standard";
   const safeRootTracker = redactOppPrivateTracker(tracker, pov);
   const rootKey = cacheKey(rootObs, rootTrace, rootTraceLen);
   const evalCache = new Map<string, Float32Array>([[rootKey, rootEval.logits]]);
   const valCache = new Map<string, number>([[rootKey, rootNetVal]]);
   const obsScratch = new Float32Array(OBS_DIM);
+
+  const scoreLeafVP0 = (sLeaf: HanamikojiState, nextP: number, rawVNext: number): number => {
+    const bias =
+      valueBiasKind !== "none" ? computeValueBias(sLeaf, nextP, valueBiasKind) * valueBiasWeight : 0;
+    const adjVNext = bias !== 0 ? clamp1(rawVNext + bias) : rawVNext;
+    if (roundEndMode !== "standard" && sLeaf.roundNumber > rootRoundNumber) {
+      const vPov = nextP === pov ? adjVNext : -adjVNext;
+      return evaluateRoundBoundary(sLeaf, pov, vPov, roundEndMode);
+    }
+    return nextP === 0 ? adjVNext : -adjVNext;
+  };
 
   const progressInterval = Math.max(16, Math.floor(cfg.simulations / 8));
 
@@ -438,13 +602,14 @@ export async function ismctsSearch(options: ISMCTSSearchOptions): Promise<ISMCTS
       void dActive;
 
       const child = node.children.get(chosenA);
-      if (child === undefined) {
+      const crossedRound = roundEndMode !== "standard" && sCur.roundNumber > rootRoundNumber;
+      if (child === undefined || crossedRound) {
         if (sCur.isTerminal()) {
           leafVP0 = sCur.returns()[0];
-          node.children.set(chosenA, new SearchNode(-1));
+          if (child === undefined) node.children.set(chosenA, new SearchNode(-1));
         } else {
           const nextP = sCur.currentPlayer();
-          node.children.set(chosenA, new SearchNode(nextP));
+          if (child === undefined) node.children.set(chosenA, new SearchNode(nextP));
           fillObs80(sCur, nextP, obsScratch);
           const trLen = trCur.length;
           const trSan = sanitizeTrace(trCur.toTrace(nextP), trLen);
@@ -456,7 +621,7 @@ export async function ismctsSearch(options: ISMCTSSearchOptions): Promise<ISMCTS
             vNext = res.value;
             valCache.set(lkey, vNext);
           }
-          leafVP0 = nextP === 0 ? vNext : -vNext;
+          leafVP0 = scoreLeafVP0(sCur, nextP, vNext);
         }
         break;
       }
@@ -488,7 +653,25 @@ export async function ismctsSearch(options: ISMCTSSearchOptions): Promise<ISMCTS
     qValues[i] = v > 0 ? (root.edgeW.get(a) ?? 0) / v : rootNetVal;
   }
 
-  const { action, visitProbs } = pickActionFromVisits(legal, visits, cfg.temperature, rng);
+  let { action, visitProbs } = pickActionFromVisits(legal, visits, cfg.temperature, rng);
+  if (cfg.preferNoChoice) {
+    const noChoiceLegal: number[] = [];
+    const noChoiceVisits: number[] = [];
+    for (let i = 0; i < legal.length; i++) {
+      if (isNoChoiceOfferAction(legal[i])) {
+        noChoiceLegal.push(legal[i]);
+        noChoiceVisits.push(visits[i]);
+      }
+    }
+    if (noChoiceLegal.length > 0) {
+      action = pickActionFromVisits(
+        noChoiceLegal,
+        Int32Array.from(noChoiceVisits),
+        cfg.temperature,
+        rng
+      ).action;
+    }
+  }
   let rootValue = rootNetVal;
   if (totalVisits > 0) {
     rootValue = 0;

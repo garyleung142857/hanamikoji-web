@@ -1,5 +1,6 @@
 import type { BotWorkerRequest, BotWorkerResponse } from "../ai/botWorker";
-import type { PovEvent } from "../ai/povState";
+import { buildPovStateFromEvents, type PovEvent } from "../ai/povState";
+import { pickSimpleBotAction } from "../ai/simpleBot";
 import {
   ActionType,
   CARD_TO_IDX,
@@ -14,6 +15,7 @@ import { CARD_META } from "./cardArt";
 import type { LogEvent } from "./i18n";
 import {
   type BotStatus,
+  DEFAULT_DIFFICULTY_ID,
   DEFAULT_MODEL_ID,
   DIFFICULTY_PRESETS,
   type DifficultyPreset,
@@ -49,18 +51,18 @@ export function loadSettings(): MatchSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<MatchSettings>;
-      if (
-        parsed.difficulty &&
-        DIFFICULTY_PRESETS.some((p) => p.id === parsed.difficulty) &&
-        (parsed.seat === "first" || parsed.seat === "second" || parsed.seat === "random")
-      ) {
-        return { difficulty: parsed.difficulty, seat: parsed.seat };
+      if (parsed.seat === "first" || parsed.seat === "second" || parsed.seat === "random") {
+        const difficulty =
+          parsed.difficulty && DIFFICULTY_PRESETS.some((p) => p.id === parsed.difficulty)
+            ? parsed.difficulty
+            : DEFAULT_DIFFICULTY_ID;
+        return { difficulty, seat: parsed.seat };
       }
     }
   } catch {
     // ignore storage errors
   }
-  return { difficulty: "standard", seat: "first" };
+  return { difficulty: DEFAULT_DIFFICULTY_ID, seat: "first" };
 }
 
 export function saveSettings(settings: MatchSettings): void {
@@ -239,7 +241,10 @@ export class GameController {
       this.lastThinkMs = saved.lastThinkMs;
     }
     this.baseUrl = new URL("./", window.location.href).href;
-    this.ensureWorker();
+    // Lazy-init the ONNX worker only when an ISMCTS persona is selected or started.
+    if (this.preset.engine === "ismcts") {
+      this.ensureWorker();
+    }
   }
 
   private get botSeat(): number {
@@ -248,7 +253,9 @@ export class GameController {
 
   private get preset(): DifficultyPreset {
     return (
-      DIFFICULTY_PRESETS.find((p) => p.id === this.settings.difficulty) ?? DIFFICULTY_PRESETS[2]
+      DIFFICULTY_PRESETS.find((p) => p.id === this.settings.difficulty) ??
+      DIFFICULTY_PRESETS.find((p) => p.id === DEFAULT_DIFFICULTY_ID) ??
+      DIFFICULTY_PRESETS[0]
     );
   }
 
@@ -272,6 +279,7 @@ export class GameController {
   }
 
   preload(): void {
+    if (this.preset.engine !== "ismcts") return;
     const worker = this.ensureWorker();
     worker.postMessage({
       type: "preload",
@@ -283,6 +291,9 @@ export class GameController {
   updateSettings(patch: Partial<MatchSettings>): void {
     this.settings = { ...this.settings, ...patch };
     saveSettings(this.settings);
+    if (patch.difficulty !== undefined && this.preset.engine === "ismcts") {
+      this.preload();
+    }
     this.emit();
   }
 
@@ -598,11 +609,29 @@ export class GameController {
     if (!this.state || this.phase !== "playing") return;
     if (this.state.currentPlayer() !== this.botSeat) return;
 
+    this.botTurnStartedAt = performance.now();
+    const preset = this.preset;
+
+    if (preset.engine === "random" || preset.engine === "heuristic") {
+      this.activeRequestId = null;
+      const t0 = performance.now();
+      const povState = buildPovStateFromEvents(this.botSeat, this.botEvents);
+      const actionId = pickSimpleBotAction(povState, preset.engine);
+      const thinkMs = performance.now() - t0;
+      this.botStatus = {
+        kind: "thinking",
+        code: "choosing",
+        label: "Choosing…",
+        progress: 1,
+      };
+      this.emit();
+      this.scheduleBotMoveCommit(actionId, thinkMs);
+      return;
+    }
+
     const worker = this.ensureWorker();
     const requestId = ++this.requestSeq;
     this.activeRequestId = requestId;
-    this.botTurnStartedAt = performance.now();
-    const preset = this.preset;
 
     this.botStatus = {
       kind: "thinking",
@@ -627,10 +656,77 @@ export class GameController {
         maxHands: 256,
         maxZPerWorld: 28,
         likelihoodFloor: 1e-4,
-        temperature: 0,
+        temperature: preset.temperature ?? 0,
+        policyEpsilon: preset.policyEpsilon ?? 0,
+        preferNoChoice: preset.preferNoChoice ?? false,
+        valueBias: preset.valueBias ?? "none",
+        valueBiasWeight: preset.valueBiasWeight ?? 0.45,
+        roundEndMode: preset.roundEndMode ?? "standard",
       },
       includeTopMoves: false,
     } satisfies BotWorkerRequest);
+  }
+
+  private scheduleBotMoveCommit(actionId: number, thinkMs: number): void {
+    const elapsed = performance.now() - this.botTurnStartedAt;
+    const delay = Math.max(0, ACTION_PAUSE_MS - elapsed);
+    this.pendingBotTimer = window.setTimeout(() => {
+      this.pendingBotTimer = null;
+      if (!this.state || this.phase !== "playing") return;
+      if (this.state.currentPlayer() !== this.botSeat) return;
+
+      const applyBotMove = (): void => {
+        if (!this.state || this.phase !== "playing") return;
+        if (this.state.currentPlayer() !== this.botSeat) return;
+        this.offerHighlight = null;
+        this.botEvents.push({ kind: "pov_action", actionId });
+        this.lastLogEvent = { kind: "action", byHuman: false, actionId };
+        this.lastLog = describeAction("Bot", actionId, false);
+        this.applyActionOnly(actionId);
+        this.persistCurrentMatch();
+        this.emit();
+        this.scheduleNextStep();
+      };
+
+      this.lastThinkMs = thinkMs;
+      this.botStatus = { kind: "idle", label: "" };
+
+      const decoded = decodeAction(actionId);
+      if (decoded.actionType === ActionType.RESPOND_GIFT && this.state.giftChoices) {
+        const cards = this.state.giftChoices.slice();
+        const chosenIdx = cards.indexOf(decoded.choices[0] as Card);
+        this.offerHighlight = { by: "bot", kind: "gift", cards, chosenIdx };
+        this.lastLogEvent = { kind: "action", byHuman: false, actionId };
+        this.lastLog = describeAction("Bot", actionId, false);
+        this.emit();
+        this.pendingStepTimer = window.setTimeout(() => {
+          this.pendingStepTimer = null;
+          applyBotMove();
+        }, CHOICE_HIGHLIGHT_MS);
+        return;
+      }
+      if (
+        decoded.actionType === ActionType.RESPOND_COMPETITION &&
+        this.state.competitionChoices
+      ) {
+        const piles: [Card[], Card[]] = [
+          this.state.competitionChoices[0].slice(),
+          this.state.competitionChoices[1].slice(),
+        ];
+        const chosenSide = decoded.choices[0] === "L" ? "L" : "R";
+        this.offerHighlight = { by: "bot", kind: "competition", piles, chosenSide };
+        this.lastLogEvent = { kind: "action", byHuman: false, actionId };
+        this.lastLog = describeAction("Bot", actionId, false);
+        this.emit();
+        this.pendingStepTimer = window.setTimeout(() => {
+          this.pendingStepTimer = null;
+          applyBotMove();
+        }, CHOICE_HIGHLIGHT_MS);
+        return;
+      }
+
+      applyBotMove();
+    }, delay);
   }
 
   private handleWorkerMessage(msg: BotWorkerResponse): void {
@@ -681,65 +777,7 @@ export class GameController {
     if (msg.type === "result") {
       if (msg.requestId !== this.activeRequestId) return;
       this.activeRequestId = null;
-      const elapsed = performance.now() - this.botTurnStartedAt;
-      const delay = Math.max(0, ACTION_PAUSE_MS - elapsed);
-      this.pendingBotTimer = window.setTimeout(() => {
-        this.pendingBotTimer = null;
-        if (!this.state || this.phase !== "playing") return;
-        if (this.state.currentPlayer() !== this.botSeat) return;
-
-        const applyBotMove = (): void => {
-          if (!this.state || this.phase !== "playing") return;
-          if (this.state.currentPlayer() !== this.botSeat) return;
-          this.offerHighlight = null;
-          this.botEvents.push({ kind: "pov_action", actionId: msg.actionId });
-          this.lastLogEvent = { kind: "action", byHuman: false, actionId: msg.actionId };
-          this.lastLog = describeAction("Bot", msg.actionId, false);
-          this.applyActionOnly(msg.actionId);
-          this.persistCurrentMatch();
-          this.emit();
-          this.scheduleNextStep();
-        };
-
-        this.lastThinkMs = msg.thinkMs;
-        this.botStatus = { kind: "idle", label: "" };
-
-        const decoded = decodeAction(msg.actionId);
-        if (decoded.actionType === ActionType.RESPOND_GIFT && this.state.giftChoices) {
-          const cards = this.state.giftChoices.slice();
-          const chosenIdx = cards.indexOf(decoded.choices[0] as Card);
-          this.offerHighlight = { by: "bot", kind: "gift", cards, chosenIdx };
-          this.lastLogEvent = { kind: "action", byHuman: false, actionId: msg.actionId };
-          this.lastLog = describeAction("Bot", msg.actionId, false);
-          this.emit();
-          this.pendingStepTimer = window.setTimeout(() => {
-            this.pendingStepTimer = null;
-            applyBotMove();
-          }, CHOICE_HIGHLIGHT_MS);
-          return;
-        }
-        if (
-          decoded.actionType === ActionType.RESPOND_COMPETITION &&
-          this.state.competitionChoices
-        ) {
-          const piles: [Card[], Card[]] = [
-            this.state.competitionChoices[0].slice(),
-            this.state.competitionChoices[1].slice(),
-          ];
-          const chosenSide = decoded.choices[0] === "L" ? "L" : "R";
-          this.offerHighlight = { by: "bot", kind: "competition", piles, chosenSide };
-          this.lastLogEvent = { kind: "action", byHuman: false, actionId: msg.actionId };
-          this.lastLog = describeAction("Bot", msg.actionId, false);
-          this.emit();
-          this.pendingStepTimer = window.setTimeout(() => {
-            this.pendingStepTimer = null;
-            applyBotMove();
-          }, CHOICE_HIGHLIGHT_MS);
-          return;
-        }
-
-        applyBotMove();
-      }, delay);
+      this.scheduleBotMoveCommit(msg.actionId, msg.thinkMs);
     }
   }
 

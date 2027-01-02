@@ -347,21 +347,25 @@ function renderSetup(snap: ControllerSnapshot): HTMLElement {
   seatGroup.appendChild(seatSeg);
   card.appendChild(seatGroup);
 
-  // Difficulty selector
+  // Opponent persona dropdown
   const diffGroup = el("div", "field-group");
-  diffGroup.appendChild(el("div", "field-label", t.botDifficulty));
-  const grid = el("div", "preset-grid");
+  const diffLabel = el("label", "field-label", t.botDifficulty);
+  diffLabel.htmlFor = "persona-select";
+  const select = el("select", "persona-select");
+  select.id = "persona-select";
   for (const preset of DIFFICULTY_PRESETS) {
     const pText = t.presets[preset.id];
-    const b = el("button", `preset-btn${snap.settings.difficulty === preset.id ? " active" : ""}`);
-    b.type = "button";
-    b.append(el("strong", undefined, pText.label), el("span", undefined, pText.subtitle));
-    b.addEventListener("click", () =>
-      controller.updateSettings({ difficulty: preset.id as DifficultyId })
-    );
-    grid.appendChild(b);
+    const opt = el("option", undefined, pText.label);
+    opt.value = preset.id;
+    opt.selected = snap.settings.difficulty === preset.id;
+    select.appendChild(opt);
   }
-  diffGroup.appendChild(grid);
+  select.addEventListener("change", () => {
+    controller.updateSettings({ difficulty: select.value as DifficultyId });
+  });
+  const activeText = t.presets[snap.settings.difficulty];
+  const desc = el("div", "persona-desc", activeText ? activeText.subtitle : "");
+  diffGroup.append(diffLabel, select, desc);
   card.appendChild(diffGroup);
 
   if (snap.canResume) {
@@ -998,13 +1002,23 @@ function render(snap: ControllerSnapshot): void {
   );
   const botHandRow = el("div", "bot-hand-row");
   const backs = el("div", "bot-backs");
+  const botMeta = el("div", "bot-meta");
+  const personaText = t.presets[snap.settings.difficulty];
+  const nameBadge = el("span", "bot-persona-badge", personaText.label);
+  nameBadge.tabIndex = 0;
+  nameBadge.setAttribute("data-tooltip", personaText.subtitle);
+  nameBadge.setAttribute("aria-label", `${personaText.label}: ${personaText.subtitle}`);
+  botMeta.appendChild(nameBadge);
   const botHandLen = state.hands[bot].length;
   if (!isRevealPhase) {
-    backs.appendChild(el("span", "bot-hand-count", t.botHandCount(botHandLen)));
+    botMeta.appendChild(el("span", "bot-hand-count", t.botHandCount(botHandLen)));
+    backs.appendChild(botMeta);
     const img = el("img", "mini-back");
     img.src = CARD_BACK_URL;
     img.alt = t.botCardAlt;
     backs.appendChild(img);
+  } else {
+    backs.appendChild(botMeta);
   }
   botHandRow.appendChild(backs);
   botHandRow.appendChild(
